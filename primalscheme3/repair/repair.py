@@ -9,11 +9,12 @@ from primalschemers import FKmer, RKmer, do_pool_interact  # type: ignore
 
 # Core imports
 from primalscheme3.core.bedfiles import read_bedlines_to_bedprimerpairs
-from primalscheme3.core.config import PRIMER_COUNT_ATTR_STRING, Config
+from primalscheme3.core.config import PRIMER_COUNT_ATTR_STRING, Config, MappingType
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.mapping import check_for_end_on_gap, fix_end_on_gap
 from primalscheme3.core.msa import MSA, digest_kwargs
+from primalscheme3.core.primer_visual import primer_mismatch_heatmap
 from primalscheme3.core.progress_tracker import ProgressManager
 from primalscheme3.core.seq_functions import primer_edit_dist
 
@@ -292,6 +293,7 @@ def log_repair_summary(
     bed_path: pathlib.Path,
     config_path: pathlib.Path,
     logger,
+    plot_path: pathlib.Path | None = None,
 ) -> None:
     """Log added primers, any sites that still need primers but failed, and output paths."""
     logger.info(f"Repair summary for [blue]{chrom_name}[/blue]:")
@@ -331,6 +333,8 @@ def log_repair_summary(
         )
 
     logger.info(f"Wrote repaired bedfile: {bed_path}")
+    if plot_path is not None:
+        logger.info(f"Wrote primer mismatch plot: {plot_path}")
     logger.info(f"Wrote updated config: {config_path}")
 
 
@@ -405,6 +409,7 @@ def repair(
     force: bool,
     pm: ProgressManager | None,
     min_base_freq: float | None = None,
+    offline_plots: bool = True,
 ):
     OUTPUT_DIR = pathlib.Path(output_dir).absolute()  # Keep absolute path
 
@@ -625,4 +630,27 @@ def repair(
     config_out = OUTPUT_DIR / "config.json"
     config_out.write_text(json.dumps(base_cfg, sort_keys=True))
 
-    log_repair_summary(summary, msa_obj._chrom_name, bed_out, config_out, logger)
+    # Write the primer mismatch plot against the repaired bedfile
+    plot_out: pathlib.Path | None = OUTPUT_DIR / "primer.html"
+    try:
+        plot_out.write_text(
+            primer_mismatch_heatmap(
+                array=msa_obj.array.copy(),
+                seqdict=msa_obj._seq_dict,
+                bedfile=bed_out,
+                offline_plots=offline_plots,
+                mapping=MappingType.FIRST,
+            )
+        )
+    except UsageError as exc:
+        logger.warning(f"Skipping primer mismatch plot: {exc}")
+        plot_out = None
+
+    log_repair_summary(
+        summary,
+        msa_obj._chrom_name,
+        bed_out,
+        config_out,
+        logger,
+        plot_path=plot_out,
+    )

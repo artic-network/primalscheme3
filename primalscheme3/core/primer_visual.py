@@ -141,6 +141,59 @@ def calc_primer_hamming(seq1, seq2) -> int:
     return dif
 
 
+def _group_bedlines_by_site(bedlines: list[BedLine]) -> dict[str, list[BedLine]]:
+    """Group bedlines by amplicon site while keeping BED order and first UUID label."""
+    site_to_label: dict[tuple[str, int, str], str] = {}
+    basename_to_lines: dict[str, list[BedLine]] = {}
+    for bedline in bedlines:
+        site_key = (
+            bedline.chrom,
+            bedline.amplicon_number,
+            bedline.primer_class_str,
+        )
+        basename = site_to_label.setdefault(
+            site_key,
+            f"{bedline.amplicon_prefix}_{bedline.amplicon_number}_{bedline.primer_class_str}",
+        )
+        basename_to_lines.setdefault(basename, []).append(bedline)
+    return basename_to_lines
+
+
+def _group_lines_by_anchor(
+    lines: list[BedLine], forward: bool
+) -> dict[int, list[BedLine]]:
+    """Sub-group primers in a site by their 3' anchor coordinate."""
+    by_anchor: dict[int, list[BedLine]] = {}
+    for line in lines:
+        anchor = line.end if forward else line.start
+        by_anchor.setdefault(anchor, []).append(line)
+    return by_anchor
+
+
+def _anchor_msa_index(
+    anchor: int, forward: bool, ref_index_to_msa_dict: dict[int, int]
+) -> int:
+    if forward and check_for_end_on_gap(ref_index_to_msa_dict, anchor):
+        return fix_end_on_gap(ref_index_to_msa_dict, anchor)
+    return ref_index_to_msa_dict[anchor]
+
+
+def _gap_slice_seq(
+    array: np.ndarray,
+    genome_index: int,
+    msa_index: int,
+    length: int,
+    forward: bool,
+) -> str:
+    if forward:
+        slice_data = array[genome_index, max(0, msa_index - length) : msa_index]
+        slice_data[slice_data == ""] = "-"
+        return "".join(slice_data)
+    slice_data = array[genome_index, msa_index : msa_index + length]
+    slice_data[slice_data == ""] = "-"
+    return reverse_complement("".join(slice_data))
+
+
 def primer_mismatch_heatmap(
     array: np.ndarray,
     seqdict: dict,
@@ -189,8 +242,6 @@ def primer_mismatch_heatmap(
         # Filter the bedlines for only the reference genome
         bedlines = [bedline for bedline in bedlines if bedline.chrom in primary_ref]
 
-    kmers_names = [bedline.primername for bedline in bedlines]
-
     # Create mapping array
     # Find index of primary ref
     if mapping == MappingType.FIRST:
@@ -203,17 +254,8 @@ def primer_mismatch_heatmap(
 
     ref_index_to_msa_dict = ref_index_to_msa(mapping_array)
 
-    # Group Primers by basename
-    basename_to_line: dict[str, set[BedLine]] = {
-        "_".join(name.split("_")[:-1]): set() for name in kmers_names
-    }
-    for bedline in bedlines:
-        basename = "_".join(bedline.primername.split("_")[:-1])
-        basename_to_line[basename].add(bedline)
-
+    basename_to_line = _group_bedlines_by_site(bedlines)
     basename_to_index = {bn: i for i, bn in enumerate(basename_to_line.keys())}
-
-    seq_to_primername = {line.sequence: line.primername for line in bedlines}
 
     # Create the scoremap
     scoremap = np.empty((array.shape[0], len(basename_to_line)))
@@ -222,77 +264,57 @@ def primer_mismatch_heatmap(
     textmap.fill("None")
     textmap = textmap.tolist()
 
-    # get FPrimer sequences for each basename
+    # Evaluate each site, extracting a separate MSA slice per distinct 3' anchor
     for bn, lines in basename_to_line.items():
-        # Get primer size
-        primer_len_max = max(len(line.sequence) for line in lines)
+        col = basename_to_index[bn]
+        forward = lines[0].primer_class_str == "LEFT"
+        anchor_groups = []
+        for anchor, anchor_lines in _group_lines_by_anchor(lines, forward).items():
+            msa_index = _anchor_msa_index(anchor, forward, ref_index_to_msa_dict)
+            len_max = max(len(line.sequence) for line in anchor_lines)
+            msa_data = get_primers_from_msa(array, msa_index, forward, len_max)
+            anchor_groups.append((msa_index, len_max, msa_data, anchor_lines))
 
-        # Set the direction
-        if "LEFT" in bn:
-            forward = True
-            primer_end = list(lines)[0].end
-            # Check for the end on a gap edge case and fix it
-            if check_for_end_on_gap(ref_index_to_msa_dict, primer_end):
-                msa_index = fix_end_on_gap(ref_index_to_msa_dict, primer_end)
-            else:
-                msa_index = ref_index_to_msa_dict[list(lines)[0].end]
-        else:
-            forward = False
-            msa_index = ref_index_to_msa_dict[list(lines)[0].start]
+        for genome_index in range(array.shape[0]):
+            best_score: int | None = None
+            best_line: BedLine | None = None
+            best_genome_seq: str | None = None
+            for _msa_index, _len_max, msa_data, anchor_lines in anchor_groups:
+                genome_seq = msa_data[genome_index]
+                if genome_seq is None:
+                    continue
+                for line in anchor_lines:
+                    score = (
+                        0
+                        if genome_seq == line.sequence
+                        else calc_primer_hamming(line.sequence, genome_seq)
+                    )
+                    if best_score is None or score < best_score:
+                        best_score = score
+                        best_line = line
+                        best_genome_seq = genome_seq
+                        if best_score == 0:
+                            break
+                if best_score == 0:
+                    break
 
-        # Get the primer sequences
-        msa_data = get_primers_from_msa(array, msa_index, forward, primer_len_max)
-
-        # Get the score for each genome
-        primer_seqs = {line.sequence for line in lines}
-
-        for genome_index, genome_seq in msa_data.items():
-            # Caused by gaps in the msa
-            if genome_seq is None:
-                if forward:
-                    slice = array[genome_index, msa_index - primer_len_max : msa_index]
-                    slice[slice == ""] = "-"
-                    genome_seq = "".join(slice)
-                else:
-                    slice = array[genome_index, msa_index : msa_index + primer_len_max]
-                    slice[slice == ""] = "-"
-                    genome_seq = reverse_complement("".join(slice))
-
-                textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                    primer_seq=[x for x in primer_seqs][0],
-                    genome_seq="".join(slice),
+            if best_line is None or best_genome_seq is None:
+                msa_index0, len_max0, _, anchor_lines0 = anchor_groups[0]
+                gap_seq = _gap_slice_seq(
+                    array, genome_index, msa_index0, len_max0, forward
+                )
+                textmap[genome_index][col] = PlotlyText(
+                    primer_seq=anchor_lines0[0].sequence,
+                    genome_seq=gap_seq,
                     primer_name=bn,
                 ).format_str()
-                continue
-            # Quick check for exact match
-            if genome_seq in primer_seqs:
-                scoremap[genome_index, basename_to_index[bn]] = 0
-                primer_seq = "".join(primer_seqs.intersection({genome_seq}))
-                textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                    primer_seq=primer_seq,
-                    genome_seq=genome_seq,
-                    primer_name=seq_to_primername.get(primer_seq, "Unknown"),
+            else:
+                scoremap[genome_index, col] = best_score
+                textmap[genome_index][col] = PlotlyText(
+                    primer_seq=best_line.sequence,
+                    genome_seq=best_genome_seq,
+                    primer_name=best_line.primername,
                 ).format_str()
-                continue
-            # Calculate the hamming distance between all
-            seq_to_scores: dict[str, int] = {}
-            for primer_seq in primer_seqs:
-                seq_to_scores[primer_seq] = calc_primer_hamming(primer_seq, genome_seq)
-            scoremap[genome_index, basename_to_index[bn]] = min(
-                seq_to_scores.values(),  # type: ignore
-            )
-            primer_seq = "".join(
-                [
-                    k
-                    for k, v in seq_to_scores.items()
-                    if v == scoremap[genome_index, basename_to_index[bn]]
-                ][0]
-            )
-            textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                genome_seq=genome_seq,
-                primer_seq=primer_seq,
-                primer_name=seq_to_primername.get(primer_seq, "Unknown"),
-            ).format_str()
 
     # Hovertemplate string
     if include_seqs:
@@ -393,8 +415,6 @@ def primer_dct_heatmap(
         # Filter the bedlines for only the reference genome
         bedlines = [bedline for bedline in bedlines if bedline.chrom in primary_ref]
 
-    kmers_names = [bedline.primername for bedline in bedlines]
-
     # Create mapping array
     # Find index of primary ref
     if mapping == MappingType.FIRST:
@@ -407,17 +427,8 @@ def primer_dct_heatmap(
 
     ref_index_to_msa_dict = ref_index_to_msa(mapping_array)
 
-    # Group Primers by basename
-    basename_to_line: dict[str, set[BedLine]] = {
-        "_".join(name.split("_")[:-1]): set() for name in kmers_names
-    }
-    for bedline in bedlines:
-        basename = "_".join(bedline.primername.split("_")[:-1])
-        basename_to_line[basename].add(bedline)
-
+    basename_to_line = _group_bedlines_by_site(bedlines)
     basename_to_index = {bn: i for i, bn in enumerate(basename_to_line.keys())}
-
-    seq_to_primername = {line.sequence: line.primername for line in bedlines}
 
     # Create the scoremap
     scoremap = np.empty((array.shape[0], len(basename_to_line)))
@@ -432,90 +443,80 @@ def primer_dct_heatmap(
     except ModelNotFound as e:
         raise UsageError(str(e)) from e
 
-    # get FPrimer sequences for each basename
+    # Evaluate each site, extracting a separate MSA slice per distinct 3' anchor
     for bn, lines in basename_to_line.items():
-        # Get primer size
-        primer_len_max = max(len(line.sequence) for line in lines)
+        col = basename_to_index[bn]
+        forward = lines[0].primer_class_str == "LEFT"
+        anchor_groups = []
+        for anchor, anchor_lines in _group_lines_by_anchor(lines, forward).items():
+            msa_index = _anchor_msa_index(anchor, forward, ref_index_to_msa_dict)
+            len_max = max(len(line.sequence) for line in anchor_lines)
+            msa_data = get_primers_from_msa(array, msa_index, forward, len_max)
+            seen_exp: set[str] = set()
+            expanded_pairs: list[tuple[str, str]] = []
+            for line in anchor_lines:
+                for exp_p in expand_ambs([line.sequence]) or [line.sequence]:
+                    if exp_p not in seen_exp:
+                        seen_exp.add(exp_p)
+                        expanded_pairs.append((exp_p, line.primername))
+            anchor_groups.append((msa_index, len_max, msa_data, expanded_pairs))
 
-        # Set the direction
-        if "LEFT" in bn:
-            forward = True
-            primer_end = list(lines)[0].end
-            # Check for the end on a gap edge case and fix it
-            if check_for_end_on_gap(ref_index_to_msa_dict, primer_end):
-                msa_index = fix_end_on_gap(ref_index_to_msa_dict, primer_end)
+        for genome_index in range(array.shape[0]):
+            best_dct: float | None = None
+            best_p: str | None = None
+            best_name: str | None = None
+            best_genome_seq: str | None = None
+            first_non_gap: tuple[str, str, str] | None = None
+
+            for _msa_index, _len_max, msa_data, expanded_pairs in anchor_groups:
+                genome_seq = msa_data[genome_index]
+                if genome_seq is None:
+                    continue
+                if first_non_gap is None and expanded_pairs:
+                    first_non_gap = (
+                        expanded_pairs[0][0],
+                        expanded_pairs[0][1],
+                        genome_seq,
+                    )
+                for exp_p, primername in expanded_pairs:
+                    dct = ps.score_seq(genome_seq, exp_p, config)
+                    if dct is not None and (best_dct is None or dct > best_dct):
+                        best_dct = dct
+                        best_p = exp_p
+                        best_name = primername
+                        best_genome_seq = genome_seq
+
+            if (
+                best_dct is not None
+                and best_p is not None
+                and best_name is not None
+                and best_genome_seq is not None
+            ):
+                scoremap[genome_index, col] = best_dct
+                textmap[genome_index][col] = PlotlyText(
+                    primer_seq=best_p,
+                    genome_seq=best_genome_seq,
+                    primer_name=best_name,
+                ).format_str()
+            elif first_non_gap is not None:
+                # No expanded primer has 0 or 1 mismatch
+                scoremap[genome_index, col] = np.nan
+                fallback_p, fallback_name, fallback_gseq = first_non_gap
+                textmap[genome_index][col] = PlotlyText(
+                    primer_seq=fallback_p,
+                    genome_seq=fallback_gseq,
+                    primer_name=fallback_name,
+                ).format_str()
             else:
-                msa_index = ref_index_to_msa_dict[list(lines)[0].end]
-        else:
-            forward = False
-            msa_index = ref_index_to_msa_dict[list(lines)[0].start]
-
-        # Get the primer sequences
-        msa_data = get_primers_from_msa(array, msa_index, forward, primer_len_max)
-
-        # Get the score for each genome
-        primer_seqs = {line.sequence for line in lines}
-
-        # Expand all primer seqs into discrete sequences
-        expanded_primer_seqs = set()
-        for p_seq in primer_seqs:
-            expanded = expand_ambs([p_seq])
-            if expanded:
-                expanded_primer_seqs.update(expanded)
-            else:
-                expanded_primer_seqs.add(p_seq)
-
-        for genome_index, genome_seq in msa_data.items():
-            # Caused by gaps in the msa
-            if genome_seq is None:
-                if forward:
-                    slice_data = array[
-                        genome_index, msa_index - primer_len_max : msa_index
-                    ]
-                    slice_data[slice_data == ""] = "-"
-                    genome_seq_gap = "".join(slice_data)
-                else:
-                    slice_data = array[
-                        genome_index, msa_index : msa_index + primer_len_max
-                    ]
-                    slice_data[slice_data == ""] = "-"
-                    genome_seq_gap = reverse_complement("".join(slice_data))
-
-                textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                    primer_seq=list(expanded_primer_seqs)[0],
-                    genome_seq=genome_seq_gap,
+                msa_index0, len_max0, _, expanded0 = anchor_groups[0]
+                gap_seq = _gap_slice_seq(
+                    array, genome_index, msa_index0, len_max0, forward
+                )
+                textmap[genome_index][col] = PlotlyText(
+                    primer_seq=expanded0[0][0],
+                    genome_seq=gap_seq,
                     primer_name=bn,
                 ).format_str()
-                continue
-
-            # Calculate DCT for all expanded primers and pick the most positive
-            scores = []
-            for exp_p in expanded_primer_seqs:
-                dct = ps.score_seq(genome_seq, exp_p, config)
-                if dct is not None:
-                    scores.append((dct, exp_p))
-
-            if not scores:
-                # No expanded primer has 0 or 1 mismatch
-                scoremap[genome_index, basename_to_index[bn]] = np.nan
-                textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                    primer_seq=list(expanded_primer_seqs)[0],
-                    genome_seq=genome_seq,
-                    primer_name=seq_to_primername.get(
-                        list(expanded_primer_seqs)[0], bn
-                    ),
-                ).format_str()
-                continue
-
-            # Find the one with the most positive dct
-            max_dct, best_p = max(scores, key=lambda x: x[0])
-
-            scoremap[genome_index, basename_to_index[bn]] = max_dct
-            textmap[genome_index][basename_to_index[bn]] = PlotlyText(
-                primer_seq=best_p,
-                genome_seq=genome_seq,
-                primer_name=seq_to_primername.get(best_p, bn),
-            ).format_str()
 
     # Hovertemplate string
     if include_seqs:

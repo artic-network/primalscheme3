@@ -583,6 +583,13 @@ def repair_mode(
             max=1.0,
         ),
     ] = None,
+    offline_plots: Annotated[
+        bool,
+        typer.Option(
+            "--offline-plots/--online-plots",
+            help="Offline plots includes 3Mb of dependencies, so they can be viewed offline",
+        ),
+    ] = True,
 ):
     """
     Repairs a primer scheme via adding more primers to account for new mutations
@@ -598,6 +605,7 @@ def repair_mode(
         output_dir=output,
         msa_path=msa,
         min_base_freq=min_base_freq,
+        offline_plots=offline_plots,
     )
 
 

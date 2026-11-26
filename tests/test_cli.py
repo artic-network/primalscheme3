@@ -82,7 +82,10 @@ class TestRepairCliOptions(unittest.TestCase):
             app, ["repair-mode", "--help"], env={"COLUMNS": "200"}
         )
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertIn("--min-base-freq", ANSI.sub("", result.output))
+        plain = ANSI.sub("", result.output)
+        self.assertIn("--min-base-freq", plain)
+        self.assertIn("--offline-plots", plain)
+        self.assertIn("--online-plots", plain)
 
     def test_min_base_freq_forwarded(self):
         for extra_args, expected in (
@@ -112,6 +115,36 @@ class TestRepairCliOptions(unittest.TestCase):
                 )
                 self.assertEqual(result.exit_code, 0, result.output)
                 self.assertEqual(run.call_args.kwargs["min_base_freq"], expected)
+
+    def test_offline_plots_forwarded(self):
+        for extra_args, expected in (
+            ([], True),
+            (["--offline-plots"], True),
+            (["--online-plots"], False),
+        ):
+            with (
+                self.subTest(extra_args=extra_args),
+                tempfile.TemporaryDirectory() as d,
+                mock.patch("primalscheme3.cli.repair") as run,
+            ):
+                out = str(pathlib.Path(d) / "out")
+                result = CliRunner().invoke(
+                    app,
+                    [
+                        "repair-mode",
+                        "--bedfile",
+                        self.BED,
+                        "--msa",
+                        MSA,
+                        "--config",
+                        self.CFG,
+                        "--output",
+                        out,
+                        *extra_args,
+                    ],
+                )
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(run.call_args.kwargs["offline_plots"], expected)
 
     def test_out_of_range_rejected(self):
         for value in ("-0.1", "1.5"):

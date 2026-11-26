@@ -359,6 +359,7 @@ def run_repair(
     bedfile_path: pathlib.Path = SCHEME_BED,
     config_path: pathlib.Path = SCHEME_CONFIG,
     min_base_freq: float | None = None,
+    offline_plots: bool = False,
 ) -> tuple[pathlib.Path, str]:
     """Run repair on an MSA of ``msa_seqs``; returns the output dir and its log.
 
@@ -382,6 +383,7 @@ def run_repair(
             force=True,
             pm=None,
             min_base_freq=min_base_freq,
+            offline_plots=offline_plots,
         )
     finally:
         root.removeHandler(capture)
@@ -409,8 +411,25 @@ class TestRepairIntegration(unittest.TestCase):
         shutil.rmtree(cls.tmp, ignore_errors=True)
 
     def test_outputs_written(self):
-        for name in ("primer.bed", "config.json", "work/file.log", "work/msa.fasta"):
+        for name in (
+            "primer.bed",
+            "primer.html",
+            "config.json",
+            "work/file.log",
+            "work/msa.fasta",
+        ):
             self.assertTrue((self.out / name).is_file(), name)
+
+    def test_primer_html_written_and_logged(self):
+        cfg = json.loads((self.out / "config.json").read_text())
+        new_uuid = cfg["msa_data"]["1"]["msa_uuid"]
+        html = (self.out / "primer.html").read_text()
+        self.assertIn("<html", html.lower())
+        self.assertIn("1540b43d_1_LEFT_1", html)
+        self.assertIn(f"{new_uuid}_1_LEFT_2", html)
+        self.assertIn('"1540b43d_1_LEFT"', html)
+        self.assertNotIn(f'"{new_uuid}_1_LEFT"', html)
+        self.assertIn("Wrote primer mismatch plot", self.log)
 
     def test_every_primer_checked(self):
         n_lines = sum(
