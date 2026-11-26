@@ -1,6 +1,7 @@
 import hashlib
 import json
 import pathlib
+from dataclasses import dataclass, field
 from enum import Enum
 
 from primalschemers import FKmer, RKmer, do_pool_interact  # type: ignore
@@ -52,13 +53,25 @@ class NewPrimerStatus(Enum):
     VALID = "valid"
     PRESENT = "present"
     FAILED = "failed"
+    EXISTING = "existing"
+
+
+def covering_primer(seq: str, primer_seqs) -> str | None:
+    """Return the existing primer that shares ``seq``'s 3' end (exact match
+    preferred, otherwise 3'-suffix match), or None if none covers it."""
+    if seq in primer_seqs:
+        return seq
+    for p in primer_seqs:
+        if seq.endswith(p) or p.endswith(seq):
+            return p
+    return None
 
 
 def covered_by(seq: str, primer_seqs) -> bool:
     """Whether an existing primer has the same 3' end as ``seq``: equal, or
     one is a 3'-suffix of the other. Primers are 5'->3' with the 3' end last,
     for LEFT and RIGHT alike."""
-    return any(seq.endswith(p) or p.endswith(seq) for p in primer_seqs)
+    return covering_primer(seq, primer_seqs) is not None
 
 
 def log_seq(
@@ -74,6 +87,14 @@ def log_seq(
     )
 
 
+@dataclass
+class RepairSummary:
+    added: list[tuple[str, str, float]] = field(default_factory=list)
+    failed: list[tuple[str, str, float, str]] = field(default_factory=list)
+    minor_alleles: list[tuple[str, str, float]] = field(default_factory=list)
+    mismatched_sites: list[str] = field(default_factory=list)
+
+
 def report_check(
     seq: str,
     count: float,
@@ -84,6 +105,8 @@ def report_check(
     dimerscore: float,
     logger,
     config: Config,
+    site_name: str = "",
+    summary: RepairSummary | None = None,
 ) -> bool:
     """
     Report whether ``seq`` can be added to the primer, and why not. Returns
@@ -95,22 +118,30 @@ def report_check(
 
     # Already covered: an existing primer shares this 3' end (one is a
     # 3'-suffix of the other), i.e. the same site walked to another length
-    if covered_by(seq, current_primer_seqs):
+    matched = covering_primer(seq, current_primer_seqs)
+    if matched is not None:
         log_seq(
             logger.info, report_seq, count, NewPrimerStatus.PRESENT, "In scheme", "blue"
         )
+        if matched != seq:
+            logger.debug(
+                f"{report_seq}\tcovered by existing {matched} (0 mismatches, length differs)"
+            )
         return False
 
     # Every check the sequence fails
     if failures:
+        reason = ", ".join(failures)
         log_seq(
             logger.warning,
             report_seq,
             count,
             NewPrimerStatus.FAILED,
-            ", ".join(failures),
+            reason,
             "red",
         )
+        if summary is not None:
+            summary.failed.append((site_name, seq, count, reason))
         return False
 
     # Below min_base_freq
@@ -123,6 +154,8 @@ def report_check(
             "Minor allele",
             "red",
         )
+        if summary is not None:
+            summary.minor_alleles.append((site_name, seq, count))
         return False
 
     # Dimer with the primers in its pool
@@ -135,11 +168,15 @@ def report_check(
             "Interaction with pool",
             "red",
         )
+        if summary is not None:
+            summary.failed.append((site_name, seq, count, "Interaction with pool"))
         return False
 
     log_seq(
         logger.info, report_seq, count, NewPrimerStatus.VALID, "Can be added", "green"
     )
+    if summary is not None:
+        summary.added.append((site_name, seq, count))
     return True
 
 
@@ -150,6 +187,23 @@ def fprimer_msa_end(ref_to_msa: dict[int, int], ref_end: int) -> int | None:
     if check_for_end_on_gap(ref_to_msa, ref_end):
         return fix_end_on_gap(ref_to_msa, ref_end)
     return ref_to_msa[ref_end]
+
+
+def log_unmatched_existing(
+    existing_seqs, matched: set[str], config: Config, logger
+) -> None:
+    """Log existing cloud primers that were not matched in the repair MSA."""
+    for seq in existing_seqs:
+        if seq not in matched:
+            report_seq = seq.rjust(config.primer_size_max + 5, " ")
+            log_seq(
+                logger.info,
+                report_seq,
+                0.0,
+                NewPrimerStatus.EXISTING,
+                "Not in MSA",
+                "cyan",
+            )
 
 
 def check_side(
@@ -163,6 +217,7 @@ def check_side(
     config: Config,
     logger,
     mismatched_sites: list[str] | None = None,
+    summary: RepairSummary | None = None,
 ):
     """Report every sequence at one primer site; return the primer with
     the valid new sequences added."""
@@ -171,6 +226,11 @@ def check_side(
     kmer = kmer_at.get(msa_pos) if msa_pos is not None else None
     if kmer is None:
         logger.critical(f"{name}: no sequences at this site in the MSA")
+        if summary is not None:
+            summary.failed.append(
+                (name, "", 0.0, "No sequences at this site in the MSA")
+            )
+        log_unmatched_existing(existing.seqs(), set(), config, logger)
         return existing
 
     # Genomes with no usable sequence here, and why
@@ -188,9 +248,14 @@ def check_side(
         )
         if mismatched_sites is not None:
             mismatched_sites.append(name)
+        if summary is not None:
+            summary.mismatched_sites.append(name)
     new_seqs, new_counts = [], []
+    matched_existing: set[str] = set()
     statuses = kmer.statuses() or [[] for _ in kmer.seqs()]
     for seq, count, tags in zip(kmer.seqs(), kmer.counts(), statuses, strict=True):
+        if (matched := covering_primer(seq, current)) is not None:
+            matched_existing.add(matched)
         if report_check(
             seq=seq,
             count=count,
@@ -201,10 +266,13 @@ def check_side(
             dimerscore=config.dimer_score,
             logger=logger,
             config=config,
+            site_name=name,
+            summary=summary,
         ):
             new_seqs.append(seq)
             new_counts.append(count)
             seqs_bytes_in_pools[pp.pool].append(seq.encode())
+    log_unmatched_existing(existing.seqs(), matched_existing, config, logger)
     if not new_seqs:
         return existing
 
@@ -215,6 +283,54 @@ def check_side(
     return kmer_cls(
         [*existing.seqs_bytes(), *(s.encode() for s in new_seqs)], pos, counts
     )
+
+
+def log_repair_summary(
+    summary: RepairSummary,
+    chrom_name: str,
+    bed_path: pathlib.Path,
+    config_path: pathlib.Path,
+    logger,
+) -> None:
+    """Log added primers, any sites that still need primers but failed, and output paths."""
+    logger.info(f"Repair summary for [blue]{chrom_name}[/blue]:")
+    if summary.added:
+        sites = list(dict.fromkeys(site for site, _, _ in summary.added))
+        logger.info(
+            f"  Added [green]{len(summary.added)}[/green] primer(s) across "
+            f"{len(sites)} site(s): {', '.join(sites)}"
+        )
+    else:
+        logger.info("  Added 0 new primers")
+
+    if summary.minor_alleles:
+        logger.info(
+            f"  Skipped {len(summary.minor_alleles)} minor allele(s) below min_base_freq"
+        )
+
+    if summary.failed:
+        logger.error(
+            f"[bold red]  Failed: {len(summary.failed)} needed primer(s) could NOT be "
+            f"added to primer.bed:[/bold red]"
+        )
+        for site_name, seq, count, reason in summary.failed:
+            if seq:
+                logger.error(
+                    f"    [red]- {site_name}: {seq} ({count:g} genomes) — {reason}[/red]"
+                )
+            else:
+                logger.error(f"    [red]- {site_name}: {reason}[/red]")
+        logger.warning(
+            "  Sites above are NOT covered by the repaired bedfile; "
+            "consider replace-primerpair or adjusting parameters."
+        )
+    else:
+        logger.info(
+            "  [green]All variants above min_base_freq are covered (0 failures)[/green]"
+        )
+
+    logger.info(f"Wrote repaired bedfile: {bed_path}")
+    logger.info(f"Wrote updated config: {config_path}")
 
 
 def repair(
@@ -359,7 +475,7 @@ def repair(
     fkmer_at = {fk.end: fk for fk in fkmers}
     rkmer_at = {rk.start: rk for rk in rkmers}
 
-    mismatched_sites: list[str] = []
+    summary = RepairSummary()
     for pp in primerpairs_in_msa:
         pp.fprimer = check_side(
             pp,
@@ -371,7 +487,7 @@ def repair(
             seqs_bytes_in_pools,
             config,
             logger,
-            mismatched_sites=mismatched_sites,
+            summary=summary,
         )
         pp.rprimer = check_side(
             pp,
@@ -383,25 +499,26 @@ def repair(
             seqs_bytes_in_pools,
             config,
             logger,
-            mismatched_sites=mismatched_sites,
+            summary=summary,
         )
 
-    if mismatched_sites:
-        preview = ", ".join(mismatched_sites[:5])
+    if summary.mismatched_sites:
+        preview = ", ".join(summary.mismatched_sites[:5])
         suffix = (
-            f" (and {len(mismatched_sites) - 5} more)"
-            if len(mismatched_sites) > 5
+            f" (and {len(summary.mismatched_sites) - 5} more)"
+            if len(summary.mismatched_sites) > 5
             else ""
         )
         logger.critical(
-            f"[bold red]WARNING: {len(mismatched_sites)} primer site(s) had primers "
+            f"[bold red]WARNING: {len(summary.mismatched_sites)} primer site(s) had primers "
             f"unrelated to the existing cloud: {preview}{suffix}. "
             "Check that the repair MSA reference matches the original scheme coordinates "
             "(e.g. no leading N padding or coordinate shift).[/bold red]"
         )
 
     # Write out the new bedfile
-    with open(OUTPUT_DIR / "primer.bed", "w") as f:
+    bed_out = OUTPUT_DIR / "primer.bed"
+    with open(bed_out, "w") as f:
         for pp in primerpairs_in_msa:
             pp.amplicon_prefix = msa_obj._uuid
             f.write(pp.to_bed() + "\n")
@@ -411,5 +528,7 @@ def repair(
     ## Keep original names for now
 
     # Write the config, with the new MSA's entry
-    with open(OUTPUT_DIR / "config.json", "w") as outfile:
-        outfile.write(json.dumps(base_cfg, sort_keys=True))
+    config_out = OUTPUT_DIR / "config.json"
+    config_out.write_text(json.dumps(base_cfg, sort_keys=True))
+
+    log_repair_summary(summary, msa_obj._chrom_name, bed_out, config_out, logger)

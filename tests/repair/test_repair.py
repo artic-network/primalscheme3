@@ -13,6 +13,7 @@ from primalscheme3.core.mapping import create_mapping, ref_index_to_msa
 from primalscheme3.core.seq_functions import reverse_complement
 from primalscheme3.repair.repair import (
     MAX_CLOUD_DIVERGENCE,
+    RepairSummary,
     check_side,
     cloud_divergence,
     fprimer_msa_end,
@@ -75,8 +76,8 @@ class TestReportCheck(unittest.TestCase):
         self.config = Config()
         self.logger = logging.getLogger("test_repair.report_check")
 
-    def check(self, seq, count=1.0, statuses=(), current=(), pool=()):
-        with self.assertLogs(self.logger, level="INFO") as logs:
+    def check(self, seq, count=1.0, statuses=(), current=(), pool=(), level="INFO"):
+        with self.assertLogs(self.logger, level=level) as logs:
             ok = report_check(
                 seq=seq,
                 count=count,
@@ -140,6 +141,21 @@ class TestReportCheck(unittest.TestCase):
             self.assertFalse(ok, seq)
             self.assertIn("In scheme", log)
 
+    def test_same_3p_end_different_length_logs_debug(self):
+        ok, log = self.check("GC" + PASSING, current=[PASSING], level="DEBUG")
+        self.assertFalse(ok)
+        self.assertIn("In scheme", log)
+        self.assertIn("DEBUG", log)
+        self.assertIn("covered by existing", log)
+        self.assertIn(PASSING, log)
+        self.assertIn("length differs", log)
+
+    def test_exact_match_does_not_log_length_differs(self):
+        ok, log = self.check(PASSING, current=[PASSING], level="DEBUG")
+        self.assertFalse(ok)
+        self.assertIn("In scheme", log)
+        self.assertNotIn("length differs", log)
+
 
 def read_reference() -> str:
     return "".join(
@@ -190,11 +206,19 @@ class TestCheckSide(unittest.TestCase):
         self.pools = [[LEFT_1.encode()]]
 
     def check(
-        self, msa_pos, kmer_at, existing=None, kmer_cls=FKmer, mismatched_sites=None
+        self,
+        msa_pos,
+        kmer_at,
+        existing=None,
+        kmer_cls=FKmer,
+        mismatched_sites=None,
+        summary=None,
     ):
         kwargs = {}
         if mismatched_sites is not None:
             kwargs["mismatched_sites"] = mismatched_sites
+        if summary is not None:
+            kwargs["summary"] = summary
         with self.assertLogs(self.logger, level="INFO") as logs:
             new = check_side(
                 _SitePP(),
@@ -267,6 +291,50 @@ class TestCheckSide(unittest.TestCase):
         self.assertNotIn("CRITICAL", log)
         self.assertNotIn("reference/index mismatch", log)
         self.assertEqual(mismatched, [])
+
+    def test_logs_unmatched_existing_primers(self):
+        existing = FKmer([LEFT_1.encode(), DIMER_B.encode()], 51, [10.0, 5.0])
+        kmer = _SiteKmer([LEFT_1], [3.0], [[]])
+        _, log = self.check(51, {51: kmer}, existing=existing)
+        unmatched_lines = [line for line in log.splitlines() if "Not in MSA" in line]
+        self.assertEqual(len(unmatched_lines), 1)
+        self.assertIn(DIMER_B, unmatched_lines[0])
+        self.assertIn("existing", unmatched_lines[0])
+        self.assertNotIn(LEFT_1, unmatched_lines[0])
+
+    def test_logs_unmatched_existing_primers_when_length_differs(self):
+        existing = FKmer([LEFT_1.encode(), DIMER_B.encode()], 51, [10.0, 5.0])
+        kmer = _SiteKmer(["A" + LEFT_1], [3.0], [[]])
+        _, log = self.check(51, {51: kmer}, existing=existing)
+        unmatched_lines = [line for line in log.splitlines() if "Not in MSA" in line]
+        self.assertEqual(len(unmatched_lines), 1)
+        self.assertIn(DIMER_B, unmatched_lines[0])
+        self.assertNotIn(LEFT_1, unmatched_lines[0])
+
+    def test_logs_existing_primers_when_site_missing(self):
+        _, log = self.check(None, {})
+        self.assertIn("Not in MSA", log)
+        self.assertIn(LEFT_1, log)
+
+    def test_records_added_failed_and_minor_in_summary(self):
+        summary = RepairSummary()
+        kmer = _SiteKmer(
+            [LEFT_1, PASSING, DIMER_A, "C" * 22],
+            [5.0, 3.0, 1.0, 1.0],
+            [[], [], ["Hairpin"], ["LowFreq"]],
+        )
+        self.check(51, {51: kmer}, summary=summary)
+        self.assertEqual(summary.added, [("scheme_1_LEFT", PASSING, 3.0)])
+        self.assertEqual(summary.failed, [("scheme_1_LEFT", DIMER_A, 1.0, "Hairpin")])
+        self.assertEqual(summary.minor_alleles, [("scheme_1_LEFT", "C" * 22, 1.0)])
+
+    def test_records_missing_site_in_summary_failed(self):
+        summary = RepairSummary()
+        self.check(None, {}, summary=summary)
+        self.assertEqual(
+            summary.failed,
+            [("scheme_1_LEFT", "", 0.0, "No sequences at this site in the MSA")],
+        )
 
 
 def snp(seq: str, pos: int) -> str:
@@ -375,6 +443,12 @@ class TestRepairIntegration(unittest.TestCase):
         # The new MSA's entry is added to the original one
         cfg = json.loads((self.out / "config.json").read_text())
         self.assertEqual(len(cfg.get("msa_data") or {}), 2)
+
+    def test_summary_reports_added_primers(self):
+        self.assertIn("Repair summary", self.log)
+        self.assertIn("Added [green]1[/green] primer(s)", self.log)
+        self.assertIn("1540b43d_1_LEFT", self.log)
+        self.assertIn("0 failures", self.log)
 
 
 class TestRepairEdgeCases(unittest.TestCase):
@@ -551,6 +625,22 @@ class TestRepairEdgeCases(unittest.TestCase):
         self.assertIn("Interaction with pool", log)
         repaired_bed = (out / "primer.bed").read_text()
         self.assertNotIn(variant_primer, repaired_bed)
+        self.assertIn("could NOT be added to primer.bed", log)
+        self.assertIn("1540b43d_1_LEFT", log)
+        self.assertIn("NOT covered by the repaired bedfile", log)
+
+    def test_summary_clearly_reports_failed_primers(self):
+        ref = read_reference()
+        # 6-bp homopolymer at 1_LEFT (bases 27..33 -> AAAAAA) fails Homopolymer check
+        homopoly = ref[:27] + "AAAAAA" + ref[33:]
+        out, log = run_repair({CHROM: ref, "hp1": homopoly, "hp2": homopoly}, self.tmp)
+        self.assertTrue((out / "primer.bed").is_file())
+        self.assertIn("Repair summary", log)
+        self.assertIn("could NOT be added to primer.bed", log)
+        self.assertIn("1540b43d_1_LEFT", log)
+        self.assertIn("2 genomes", log)
+        self.assertIn("Homopolymer", log)
+        self.assertIn("NOT covered by the repaired bedfile", log)
 
 
 class TestCloudDivergence(unittest.TestCase):
