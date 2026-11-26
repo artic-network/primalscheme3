@@ -4,11 +4,12 @@ import pathlib
 from dataclasses import dataclass, field
 from enum import Enum
 
+import primalbedtools.bedfiles as bf
 from primalschemers import FKmer, RKmer, do_pool_interact  # type: ignore
 
 # Core imports
 from primalscheme3.core.bedfiles import read_bedlines_to_bedprimerpairs
-from primalscheme3.core.config import Config
+from primalscheme3.core.config import PRIMER_COUNT_ATTR_STRING, Config
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.mapping import check_for_end_on_gap, fix_end_on_gap
@@ -333,6 +334,69 @@ def log_repair_summary(
     logger.info(f"Wrote updated config: {config_path}")
 
 
+def build_repaired_bedlines(
+    orig_bedlines: list[bf.BedLine],
+    added_by_group: dict[tuple[str, int, str], list[tuple[str, float, int]]],
+    new_prefix: str,
+) -> list[bf.BedLine]:
+    """Preserve every original BedLine verbatim (keeping UUID prefixes, suffixes,
+    and attributes) and append new BedLines after each site's existing primers
+    using ``new_prefix`` and the next unused numeric suffix."""
+    last_index: dict[tuple[str, int, str], int] = {}
+    group_lines: dict[tuple[str, int, str], list[bf.BedLine]] = {}
+    for i, bl in enumerate(orig_bedlines):
+        key = (bl.chrom, bl.amplicon_number, bl.primer_class_str)
+        last_index[key] = i
+        group_lines.setdefault(key, []).append(bl)
+
+    out: list[bf.BedLine] = []
+    for i, bl in enumerate(orig_bedlines):
+        out.append(bl)
+        key = (bl.chrom, bl.amplicon_number, bl.primer_class_str)
+        if i != last_index.get(key) or key not in added_by_group:
+            continue
+        chrom, amp_num, side = key
+        existing_group = group_lines[key]
+        existing_names = {b.primername for b in existing_group}
+        next_idx = (
+            max(
+                (
+                    b.primer_suffix
+                    for b in existing_group
+                    if isinstance(b.primer_suffix, int)
+                ),
+                default=0,
+            )
+            + 1
+        )
+        has_pc = any(PRIMER_COUNT_ATTR_STRING in b.attributes for b in existing_group)
+        pool = existing_group[0].pool
+        for seq, count, anchor in added_by_group[key]:
+            while (
+                primername := f"{new_prefix}_{amp_num}_{side}_{next_idx}"
+            ) in existing_names:
+                next_idx += 1
+            existing_names.add(primername)
+            if side == "LEFT":
+                start, end, strand = max(0, anchor - len(seq)), anchor, "+"
+            else:
+                start, end, strand = anchor, anchor + len(seq), "-"
+            attrs = {PRIMER_COUNT_ATTR_STRING: f"{count:g}"} if has_pc else None
+            out.append(
+                bf.BedLine(
+                    chrom=chrom,
+                    start=start,
+                    end=end,
+                    primername=primername,
+                    pool=pool,
+                    strand=strand,
+                    sequence=seq,
+                    attributes=attrs,
+                )
+            )
+    return out
+
+
 def repair(
     config_path: pathlib.Path,
     msa_path: pathlib.Path,
@@ -372,8 +436,9 @@ def repair(
     if pm is None:
         pm = ProgressManager()
 
-    # Read in the bedfile, and find chrom names
-    all_primerpairs, _header = read_bedlines_to_bedprimerpairs(bedfile_path)
+    # Read in the bedfile, preserving original BedLines and headers verbatim
+    bed_headers, orig_bedlines = bf.BedLineParser.from_file(bedfile_path)
+    all_primerpairs, _ = read_bedlines_to_bedprimerpairs(bedfile_path)
     bedfile_chroms: set[str] = {pp.chrom_name for pp in all_primerpairs}  # type: ignore
 
     if None in bedfile_chroms:
@@ -476,31 +541,53 @@ def repair(
     rkmer_at = {rk.start: rk for rk in rkmers}
 
     summary = RepairSummary()
+    added_by_group: dict[tuple[str, int, str], list[tuple[str, float, int]]] = {}
     for pp in primerpairs_in_msa:
-        pp.fprimer = check_side(
-            pp,
-            "LEFT",
-            fp_sites[pp.fprimer.end],
-            fkmer_at,
-            pp.fprimer,
-            FKmer,
-            seqs_bytes_in_pools,
-            config,
-            logger,
-            summary=summary,
-        )
-        pp.rprimer = check_side(
-            pp,
-            "RIGHT",
-            rp_sites[pp.rprimer.start],
-            rkmer_at,
-            pp.rprimer,
-            RKmer,
-            seqs_bytes_in_pools,
-            config,
-            logger,
-            summary=summary,
-        )
+        for side, msa_pos, kmer_at, existing, kmer_cls, anchor in (
+            (
+                "LEFT",
+                fp_sites[pp.fprimer.end],
+                fkmer_at,
+                pp.fprimer,
+                FKmer,
+                pp.fprimer.end,
+            ),
+            (
+                "RIGHT",
+                rp_sites[pp.rprimer.start],
+                rkmer_at,
+                pp.rprimer,
+                RKmer,
+                pp.rprimer.start,
+            ),
+        ):
+            prev_added = len(summary.added)
+            updated = check_side(
+                pp,
+                side,
+                msa_pos,
+                kmer_at,
+                existing,
+                kmer_cls,
+                seqs_bytes_in_pools,
+                config,
+                logger,
+                summary=summary,
+            )
+            if side == "LEFT":
+                pp.fprimer = updated
+            else:
+                pp.rprimer = updated
+            new_entries = summary.added[prev_added:]
+            if new_entries:
+                key = (
+                    str(pp.chrom_name),
+                    pp.amplicon_number,
+                    side,
+                )
+                added_by_group.setdefault(key, []).extend(
+                    (seq, count, anchor) for _, seq, count in new_entries
+                )
 
     if summary.mismatched_sites:
         preview = ", ".join(summary.mismatched_sites[:5])
@@ -516,12 +603,19 @@ def repair(
             "(e.g. no leading N padding or coordinate shift).[/bold red]"
         )
 
-    # Write out the new bedfile
+    # Write out the new bedfile, keeping original names, headers and other chromosomes
+    repaired_bedlines = build_repaired_bedlines(
+        orig_bedlines, added_by_group, new_prefix=msa_obj._uuid
+    )
+    header_lines = [
+        h.strip() if h.startswith("#") else f"# {h.strip()}"
+        for h in (bed_headers or ["# artic-bed-version v3.0"])
+    ]
     bed_out = OUTPUT_DIR / "primer.bed"
-    with open(bed_out, "w") as f:
-        for pp in primerpairs_in_msa:
-            pp.amplicon_prefix = msa_obj._uuid
-            f.write(pp.to_bed() + "\n")
+    bed_out.write_text(
+        "\n".join([*header_lines, *(bl.to_bed().strip() for bl in repaired_bedlines)])
+        + "\n"
+    )
 
     # Amplicon and primertrimmed files should not have changed. Can be copied from the input dir
     # Not sure how to handle the amplicon names, as the primerstem has changed?

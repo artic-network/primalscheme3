@@ -5,6 +5,7 @@ import shutil
 import tempfile
 import unittest
 
+import primalbedtools.bedfiles as bf
 from primalschemers import FKmer, RKmer
 
 from primalscheme3.core.config import Config
@@ -14,6 +15,7 @@ from primalscheme3.core.seq_functions import reverse_complement
 from primalscheme3.repair.repair import (
     MAX_CLOUD_DIVERGENCE,
     RepairSummary,
+    build_repaired_bedlines,
     check_side,
     cloud_divergence,
     fprimer_msa_end,
@@ -428,9 +430,20 @@ class TestRepairIntegration(unittest.TestCase):
             "Can be added", self.log.split(self.variant_primer_3p, 1)[1][:300]
         )
 
-    def test_original_primers_kept_with_new_prefix(self):
-        self.assertTrue(bed_seqs(SCHEME_BED.read_text()) <= bed_seqs(self.bed))
-        self.assertNotIn("1540b43d_1_LEFT", self.bed)
+    def test_existing_primernames_are_invariant(self):
+        cfg = json.loads((self.out / "config.json").read_text())
+        new_uuid = cfg["msa_data"]["1"]["msa_uuid"]
+        self.assertNotEqual(new_uuid, "1540b43d")
+        original_rows = {tuple(r[:7]) for r in bed_rows(SCHEME_BED.read_text())}
+        repaired_rows = bed_rows(self.bed)
+        self.assertTrue(original_rows <= {tuple(r[:7]) for r in repaired_rows})
+        new_left_1 = [
+            r
+            for r in repaired_rows
+            if "_1_LEFT_" in r[3] and r[6].endswith(self.variant_primer_3p)
+        ]
+        self.assertEqual(len(new_left_1), 1)
+        self.assertEqual(new_left_1[0][3], f"{new_uuid}_1_LEFT_2")
 
     def test_valid_variant_added_to_bed(self):
         self.assertIn(self.variant_primer_3p, self.bed)
@@ -443,6 +456,13 @@ class TestRepairIntegration(unittest.TestCase):
         # The new MSA's entry is added to the original one
         cfg = json.loads((self.out / "config.json").read_text())
         self.assertEqual(len(cfg.get("msa_data") or {}), 2)
+
+    def test_bedfile_preserves_headers_and_has_no_blank_lines(self):
+        lines = self.bed.splitlines()
+        self.assertTrue(lines[0].startswith("# artic-bed-version v3.0"))
+        self.assertNotIn("", lines)
+        self.assertIn("Wrote repaired bedfile:", self.log)
+        self.assertIn(str(self.out / "primer.bed"), self.log)
 
     def test_summary_reports_added_primers(self):
         self.assertIn("Repair summary", self.log)
@@ -625,6 +645,8 @@ class TestRepairEdgeCases(unittest.TestCase):
         self.assertIn("Interaction with pool", log)
         repaired_bed = (out / "primer.bed").read_text()
         self.assertNotIn(variant_primer, repaired_bed)
+        self.assertIn("OTHER_CHROM", repaired_bed)
+        self.assertIn("other_1_LEFT_1", repaired_bed)
         self.assertIn("could NOT be added to primer.bed", log)
         self.assertIn("1540b43d_1_LEFT", log)
         self.assertIn("NOT covered by the repaired bedfile", log)
@@ -775,6 +797,100 @@ class TestFprimerMsaEnd(unittest.TestCase):
         mapping, _ = create_mapping(arr, 0)
         r2m = ref_index_to_msa(mapping)
         self.assertIsNone(fprimer_msa_end(r2m, 10))
+
+
+class TestPrimerNameInvariance(unittest.TestCase):
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(dir="tests/repair"))
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def test_alphabetically_earlier_addition_does_not_renumber_existing(self):
+        existing = [
+            bf.BedLine("chr1", 100, 120, "ee9b11c9_3_LEFT_1", 1, "+", "G" * 20, "pc=5"),
+            bf.BedLine("chr1", 100, 120, "ee9b11c9_3_LEFT_2", 1, "+", "T" * 20, "pc=6"),
+        ]
+        repaired = build_repaired_bedlines(
+            existing,
+            {("chr1", 3, "LEFT"): [("A" * 20, 16.0, 120)]},
+            new_prefix="be4f9a1c",
+        )
+        self.assertEqual(
+            [(b.primername, b.sequence, b.attributes.get("pc")) for b in repaired],
+            [
+                ("ee9b11c9_3_LEFT_1", "G" * 20, "5"),
+                ("ee9b11c9_3_LEFT_2", "T" * 20, "6"),
+                ("be4f9a1c_3_LEFT_3", "A" * 20, "16"),
+            ],
+        )
+
+    def test_sparse_suffixes_and_attributes_preserved(self):
+        existing = [
+            bf.BedLine(
+                "chr1", 200, 220, "ee9b11c9_2_LEFT_1", 2, "+", "C" * 20, "pw=0.5"
+            ),
+            bf.BedLine(
+                "chr1", 200, 220, "ee9b11c9_2_LEFT_4", 2, "+", "T" * 20, "pw=1.5"
+            ),
+        ]
+        repaired = build_repaired_bedlines(
+            existing,
+            {("chr1", 2, "LEFT"): [("A" * 20, 4.0, 220)]},
+            new_prefix="be4f9a1c",
+        )
+        self.assertEqual(
+            [(b.primername, b.weight) for b in repaired],
+            [
+                ("ee9b11c9_2_LEFT_1", 0.5),
+                ("ee9b11c9_2_LEFT_4", 1.5),
+                ("be4f9a1c_2_LEFT_5", None),
+            ],
+        )
+
+    def test_repeated_repair_preserves_previous_repair_uuid(self):
+        existing = [
+            bf.BedLine("chr1", 100, 120, "ee9b11c9_3_LEFT_1", 1, "+", "G" * 20),
+            bf.BedLine("chr1", 100, 120, "11111111_3_LEFT_2", 1, "+", "T" * 20),
+        ]
+        repaired = build_repaired_bedlines(
+            existing,
+            {("chr1", 3, "LEFT"): [("A" * 20, 8.0, 120)]},
+            new_prefix="22222222",
+        )
+        self.assertEqual(
+            [b.primername for b in repaired],
+            ["ee9b11c9_3_LEFT_1", "11111111_3_LEFT_2", "22222222_3_LEFT_3"],
+        )
+
+    def test_integration_preserves_uuid_and_suffixes_when_new_primer_sorts_first(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        dummy_seq = "TTTTTTTTCCCTCTCCCTCTCCCTCT"
+        bed_lines = SCHEME_BED.read_text().splitlines()
+        bed_lines.insert(
+            2,
+            f"{CHROM}\t25\t51\t1540b43d_1_LEFT_2\t1\t+\t{dummy_seq}",
+        )
+        bed = self.tmp / "primer.bed"
+        bed.write_text("\n".join(bed_lines) + "\n")
+
+        out, _ = run_repair(
+            {CHROM: ref, "v1": variant, "v2": variant},
+            self.tmp,
+            bedfile_path=bed,
+        )
+        cfg = json.loads((out / "config.json").read_text())
+        new_uuid = cfg["msa_data"]["1"]["msa_uuid"]
+        self.assertNotEqual(new_uuid, "1540b43d")
+        rows = bed_rows((out / "primer.bed").read_text())
+        by_name = {r[3]: r[6] for r in rows}
+        self.assertEqual(by_name["1540b43d_1_LEFT_1"], LEFT_1)
+        self.assertEqual(by_name["1540b43d_1_LEFT_2"], dummy_seq)
+        # New AC... primer sorts before TT..., but gets new_uuid and _3 without renumbering _2
+        self.assertTrue(variant[:51].endswith(by_name[f"{new_uuid}_1_LEFT_3"]))
+        orig_names = {r[3] for r in bed_rows(bed.read_text())}
+        self.assertTrue(orig_names <= set(by_name))
 
 
 if __name__ == "__main__":
