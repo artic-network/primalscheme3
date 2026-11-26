@@ -165,6 +165,8 @@ $ primalscheme3 repair-mode [OPTIONS]
 * `--config PATH`: Path to the config.json  [required]
 * `--output PATH`: The output directory  [required]
 * `--force / --no-force`: Override the output directory  [default: no-force]
+* `--min-base-freq FLOAT RANGE`: Min frequency for a variant to be added [0<=x<=1]. Defaults to config.json  [0.0&lt;=x&lt;=1.0]
+* `--offline-plots / --online-plots`: Offline plots includes 3Mb of dependencies, so they can be viewed offline  [default: offline-plots]
 * `--help`: Show this message and exit.
 
 ## `primalscheme3 visualise-primer-mismatches`
