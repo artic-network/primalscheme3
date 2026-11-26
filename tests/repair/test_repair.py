@@ -8,8 +8,14 @@ import unittest
 from primalschemers import FKmer, RKmer
 
 from primalscheme3.core.config import Config
+from primalscheme3.core.errors import UsageError
+from primalscheme3.core.mapping import create_mapping, ref_index_to_msa
+from primalscheme3.core.seq_functions import reverse_complement
 from primalscheme3.repair.repair import (
+    MAX_CLOUD_DIVERGENCE,
     check_side,
+    cloud_divergence,
+    fprimer_msa_end,
     repair,
     report_check,
     required_n_pools,
@@ -183,7 +189,12 @@ class TestCheckSide(unittest.TestCase):
         self.existing = FKmer([LEFT_1.encode()], 51, [10.0])
         self.pools = [[LEFT_1.encode()]]
 
-    def check(self, msa_pos, kmer_at, existing=None, kmer_cls=FKmer):
+    def check(
+        self, msa_pos, kmer_at, existing=None, kmer_cls=FKmer, mismatched_sites=None
+    ):
+        kwargs = {}
+        if mismatched_sites is not None:
+            kwargs["mismatched_sites"] = mismatched_sites
         with self.assertLogs(self.logger, level="INFO") as logs:
             new = check_side(
                 _SitePP(),
@@ -195,6 +206,7 @@ class TestCheckSide(unittest.TestCase):
                 self.pools,
                 self.config,
                 self.logger,
+                **kwargs,
             )
         return new, "\n".join(logs.output)
 
@@ -239,6 +251,23 @@ class TestCheckSide(unittest.TestCase):
         self.assertEqual(sorted(new.seqs()), sorted([LEFT_1, PASSING]))
         self.assertIsNone(new.counts())
 
+    def test_divergent_cloud_logs_critical_warning(self):
+        kmer = _SiteKmer([PASSING], [3.0], [[]])
+        mismatched: list[str] = []
+        _, log = self.check(51, {51: kmer}, mismatched_sites=mismatched)
+        self.assertIn("CRITICAL", log)
+        self.assertIn("reference/index mismatch", log)
+        self.assertEqual(mismatched, ["scheme_1_LEFT"])
+
+    def test_similar_variant_does_not_log_critical_warning(self):
+        variant = snp(LEFT_1, len(LEFT_1) - 3)
+        kmer = _SiteKmer([variant], [3.0], [[]])
+        mismatched: list[str] = []
+        _, log = self.check(51, {51: kmer}, mismatched_sites=mismatched)
+        self.assertNotIn("CRITICAL", log)
+        self.assertNotIn("reference/index mismatch", log)
+        self.assertEqual(mismatched, [])
+
 
 def snp(seq: str, pos: int) -> str:
     alt = {"A": "G", "G": "A", "C": "T", "T": "C"}[seq[pos]]
@@ -255,7 +284,10 @@ class _Capture(logging.Handler):
 
 
 def run_repair(
-    msa_seqs: dict[str, str], outdir: pathlib.Path
+    msa_seqs: dict[str, str],
+    outdir: pathlib.Path,
+    bedfile_path: pathlib.Path = SCHEME_BED,
+    config_path: pathlib.Path = SCHEME_CONFIG,
 ) -> tuple[pathlib.Path, str]:
     """Run repair on an MSA of ``msa_seqs``; returns the output dir and its log.
 
@@ -271,7 +303,7 @@ def run_repair(
     root.addHandler(capture)
     root.setLevel(logging.DEBUG)
     try:
-        repair(SCHEME_CONFIG, msa, SCHEME_BED, out, force=True, pm=None)
+        repair(config_path, msa, bedfile_path, out, force=True, pm=None)
     finally:
         root.removeHandler(capture)
         root.setLevel(level)
@@ -354,6 +386,43 @@ class TestRepairEdgeCases(unittest.TestCase):
         self.assertNotIn("Can be added", log)
         self.assertNotIn(variant[SNP_POS - 10 : 51], (out / "primer.bed").read_text())
 
+    def test_downsample_config_does_not_trigger_downsampling(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        cfg_data = json.loads(SCHEME_CONFIG.read_text())
+        cfg_data["downsample"] = True
+        cfg_data["primer_scorer_model"] = "/nonexistent/model.json"
+        cfg_path = self.tmp / "config_ds.json"
+        cfg_path.write_text(json.dumps(cfg_data))
+        out, _ = run_repair(
+            {CHROM: ref, "v1": variant, "v2": variant},
+            self.tmp,
+            config_path=cfg_path,
+        )
+        self.assertIn(variant[SNP_POS - 10 : 51], (out / "primer.bed").read_text())
+
+    def test_empty_msa_data_in_config(self):
+        ref = read_reference()
+        cfg_data = json.loads(SCHEME_CONFIG.read_text())
+        cfg_data["msa_data"] = {}
+        cfg_path = self.tmp / "empty_msa_data.json"
+        cfg_path.write_text(json.dumps(cfg_data))
+        out, _ = run_repair({CHROM: ref}, self.tmp, config_path=cfg_path)
+        written = json.loads((out / "config.json").read_text())
+        self.assertEqual(list(written["msa_data"].keys()), ["0"])
+        self.assertEqual(written["msa_data"]["0"]["msa_chromname"], CHROM)
+
+    def test_missing_msa_data_in_config(self):
+        ref = read_reference()
+        cfg_data = json.loads(SCHEME_CONFIG.read_text())
+        cfg_data.pop("msa_data")
+        cfg_path = self.tmp / "missing_msa_data.json"
+        cfg_path.write_text(json.dumps(cfg_data))
+        out, _ = run_repair({CHROM: ref}, self.tmp, config_path=cfg_path)
+        written = json.loads((out / "config.json").read_text())
+        self.assertEqual(list(written["msa_data"].keys()), ["0"])
+        self.assertEqual(written["msa_data"]["0"]["msa_chromname"], CHROM)
+
     def test_genomes_without_a_sequence_are_reported(self):
         # Ns over the 1_LEFT site in 2 of 4 genomes: reported with their share
         ref = read_reference()
@@ -384,8 +453,6 @@ class TestRepairEdgeCases(unittest.TestCase):
             self.assertIn("Checking", (out / "work" / "file.log").read_text(), name)
 
     def test_existing_output_needs_force(self):
-        from primalscheme3.core.errors import UsageError
-
         ref = read_reference()
         out, _ = run_repair({CHROM: ref}, self.tmp)
         with self.assertRaises(UsageError):
@@ -397,6 +464,189 @@ class TestRepairEdgeCases(unittest.TestCase):
                 force=False,
                 pm=None,
             )
+
+    def test_leading_n_padded_reference_warns(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        _, log = run_repair(
+            {CHROM: "N" * 10 + ref, "var1": "N" * 10 + variant},
+            self.tmp,
+        )
+        self.assertIn("reference/index mismatch", log)
+        self.assertIn("leading N", log)
+
+    def test_shifted_reference_warns(self):
+        ref = read_reference()
+        shifted = ref[:2000] + "A" + ref[2000:]
+        _, log = run_repair({CHROM: shifted, "copy": shifted}, self.tmp)
+        self.assertIn("1540b43d_3_LEFT", log)
+        self.assertIn("reference/index mismatch", log)
+
+    def test_reference_not_first_in_msa_succeeds(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        out, log = run_repair(
+            {"var1": variant, "var2": variant, CHROM: ref},
+            self.tmp,
+        )
+        bed = (out / "primer.bed").read_text()
+        self.assertIn(variant[SNP_POS - 10 : 51], bed)
+        self.assertNotIn("reference/index mismatch", log)
+
+    def test_multi_chrom_pool_dimer_check(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        variant_primer = variant[SNP_POS - 10 : 51]
+        dimer_seq = reverse_complement(variant_primer)
+        bed = self.tmp / "multi.bed"
+        bed.write_text(
+            SCHEME_BED.read_text().rstrip()
+            + "\n"
+            + f"OTHER_CHROM\t0\t{len(dimer_seq)}\tother_1_LEFT_1\t1\t+\t{dimer_seq}\n"
+            + f"OTHER_CHROM\t300\t322\tother_1_RIGHT_1\t1\t-\t{PASSING}\n"
+        )
+        out, log = run_repair(
+            {CHROM: ref, "v1": variant, "v2": variant},
+            self.tmp,
+            bedfile_path=bed,
+        )
+        self.assertIn("Interaction with pool", log)
+        repaired_bed = (out / "primer.bed").read_text()
+        self.assertNotIn(variant_primer, repaired_bed)
+
+
+class TestCloudDivergence(unittest.TestCase):
+    def test_exact_match_is_zero(self):
+        self.assertEqual(cloud_divergence([LEFT_1], [LEFT_1]), 0.0)
+
+    def test_different_length_same_3p_suffix_is_zero(self):
+        self.assertEqual(cloud_divergence([LEFT_1[2:]], [LEFT_1]), 0.0)
+
+    def test_minor_snps_below_threshold(self):
+        mutated = snp(snp(LEFT_1, 5), 15)
+        div = cloud_divergence([mutated], [LEFT_1])
+        self.assertIsNotNone(div)
+        self.assertLess(div, MAX_CLOUD_DIVERGENCE)
+
+    def test_shifted_or_unrelated_above_threshold(self):
+        shifted = LEFT_1[1:] + "G"
+        for candidate in (shifted, PASSING):
+            with self.subTest(candidate=candidate):
+                div = cloud_divergence([candidate], [LEFT_1])
+                self.assertIsNotNone(div)
+                self.assertGreater(div, MAX_CLOUD_DIVERGENCE)
+
+    def test_empty_returns_none(self):
+        self.assertIsNone(cloud_divergence([], [LEFT_1]))
+        self.assertIsNone(cloud_divergence([LEFT_1], []))
+
+
+def bed_rows(bed: str) -> list[list[str]]:
+    return [line.split("\t") for line in bed.splitlines() if line and line[0] != "#"]
+
+
+def site(row: list[str]) -> tuple[str, str, str]:
+    return row[1], row[2], row[6]
+
+
+def anchor(row: list[str]) -> tuple[str, str]:
+    """A primer's 3' coordinate, which repair must keep: LEFT end, RIGHT start."""
+    return row[5], row[2] if row[5] == "+" else row[1]
+
+
+def insert_after(ref: str, var: str, pos: int, ins: str) -> tuple[str, str]:
+    """The reference and a variant aligned with ``ins`` in the variant before ref ``pos``."""
+    return ref[:pos] + "-" * len(ins) + ref[pos:], var[:pos] + ins + var[pos:]
+
+
+class TestRepairGappedMSA(unittest.TestCase):
+    """Bed coordinates are reference coordinates however the MSA is gapped."""
+
+    INS = "GATTACA"
+
+    def setUp(self):
+        self.tmp = pathlib.Path(tempfile.mkdtemp(dir="tests/repair"))
+        self.ref = read_reference()
+        self.variant = snp(self.ref, SNP_POS)
+
+    def tearDown(self):
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def repaired_left_1(self, ins_pos: int) -> list[list[str]]:
+        ref, var = insert_after(self.ref, self.variant, ins_pos, self.INS)
+        out, _ = run_repair({CHROM: ref, "v1": var, "v2": var}, self.tmp)
+        rows = bed_rows((out / "primer.bed").read_text())
+        original = bed_rows(SCHEME_BED.read_text())
+        self.assertTrue({site(r) for r in original} <= {site(r) for r in rows})
+        self.assertEqual({anchor(r) for r in rows}, {anchor(r) for r in original})
+        return [r for r in rows if "_1_LEFT_" in r[3]]
+
+    def test_insertion_upstream(self):
+        rows = self.repaired_left_1(10)
+        new = [r for r in rows if r[6] != LEFT_1]
+        self.assertEqual(len(new), 1)
+        self.assertEqual(new[0][2], "51")
+        self.assertTrue(self.variant[:51].endswith(new[0][6]))
+
+    def test_insertion_after_left_3p_end(self):
+        # The new primer keeps 1_LEFT's 3' end, without the inserted bases
+        rows = self.repaired_left_1(51)
+        new = [r for r in rows if r[6] != LEFT_1]
+        self.assertEqual(len(new), 1)
+        self.assertEqual(new[0][2], "51")
+        self.assertTrue(self.variant[:51].endswith(new[0][6]), new[0][6])
+        self.assertNotIn(self.INS, new[0][6])
+
+    def test_insertion_before_right_3p_end(self):
+        # Insert immediately before 1_RIGHT's 3' end (ref pos 1125) with a SNP inside 1_RIGHT
+        right_var = snp(self.ref, 1128)
+        ref, var = insert_after(self.ref, right_var, 1125, self.INS)
+        out, _ = run_repair({CHROM: ref, "v1": var, "v2": var}, self.tmp)
+        rows = bed_rows((out / "primer.bed").read_text())
+        original = bed_rows(SCHEME_BED.read_text())
+        self.assertTrue({site(r) for r in original} <= {site(r) for r in rows})
+        self.assertEqual({anchor(r) for r in rows}, {anchor(r) for r in original})
+        right_rows = [r for r in rows if "_1_RIGHT_" in r[3]]
+        original_right = {r[6] for r in original if "_1_RIGHT_" in r[3]}
+        new = [r for r in right_rows if r[6] not in original_right]
+        self.assertEqual(len(new), 1)
+        self.assertEqual(new[0][1], "1125")
+        self.assertTrue(right_var[1125:].startswith(reverse_complement(new[0][6])))
+        self.assertNotIn(reverse_complement(self.INS), new[0][6])
+
+
+class TestFprimerMsaEnd(unittest.TestCase):
+    def test_no_gap_before_end(self):
+        import numpy as np
+
+        arr = np.array([list("ACGTACGT"), list("ACGTACGT")])
+        mapping, _ = create_mapping(arr, 0)
+        r2m = ref_index_to_msa(mapping)
+        self.assertEqual(fprimer_msa_end(r2m, 4), 4)
+
+    def test_gap_immediately_after_inclusive_end(self):
+        import numpy as np
+
+        arr = np.array([list("ACGT---ACGT"), list("ACGTTTTACGT")])
+        mapping, _ = create_mapping(arr, 0)
+        r2m = ref_index_to_msa(mapping)
+        self.assertEqual(fprimer_msa_end(r2m, 4), 4)
+
+    def test_end_of_reference_with_trailing_gaps(self):
+        import numpy as np
+
+        arr = np.array([list("ACGT--"), list("ACGTTT")])
+        mapping, _ = create_mapping(arr, 0)
+        r2m = ref_index_to_msa(mapping)
+        self.assertEqual(fprimer_msa_end(r2m, 4), 4)
+
+    def test_out_of_bounds_returns_none(self):
+        import numpy as np
+
+        arr = np.array([list("ACGT"), list("ACGT")])
+        mapping, _ = create_mapping(arr, 0)
+        r2m = ref_index_to_msa(mapping)
+        self.assertIsNone(fprimer_msa_end(r2m, 10))
 
 
 if __name__ == "__main__":

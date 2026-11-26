@@ -10,12 +10,29 @@ from primalscheme3.core.bedfiles import read_bedlines_to_bedprimerpairs
 from primalscheme3.core.config import Config
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
+from primalscheme3.core.mapping import check_for_end_on_gap, fix_end_on_gap
 from primalscheme3.core.msa import MSA, digest_kwargs
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.seq_functions import primer_edit_dist
 
 # Tags on a return_all digest's statuses and errors that are not failures
 LOW_FREQ = "LowFreq"
 IGNORED = "Ignored"
+# If every digested sequence at a site differs by more than this fraction of
+# its 3' overlap from every existing primer in the cloud, coordinates are
+# likely shifted (e.g. reference mismatch or leading N padding).
+MAX_CLOUD_DIVERGENCE = 0.35
+
+
+def cloud_divergence(found_seqs, existing_seqs) -> float | None:
+    """Smallest 3'-anchored mismatch fraction between any found and existing primer."""
+    dists = [
+        primer_edit_dist(seq, existing) / min(len(seq), len(existing))
+        for seq in found_seqs
+        for existing in existing_seqs
+        if seq and existing
+    ]
+    return min(dists) if dists else None
 
 
 def required_n_pools(primerpairs, min_pools: int) -> int:
@@ -126,6 +143,15 @@ def report_check(
     return True
 
 
+def fprimer_msa_end(ref_to_msa: dict[int, int], ref_end: int) -> int | None:
+    """MSA exclusive end index for a forward primer, excluding any reference gap immediately after ref_end - 1."""
+    if ref_end not in ref_to_msa:
+        return None
+    if check_for_end_on_gap(ref_to_msa, ref_end):
+        return fix_end_on_gap(ref_to_msa, ref_end)
+    return ref_to_msa[ref_end]
+
+
 def check_side(
     pp,
     side: str,
@@ -136,6 +162,7 @@ def check_side(
     seqs_bytes_in_pools: list[list[bytes]],
     config: Config,
     logger,
+    mismatched_sites: list[str] | None = None,
 ):
     """Report every sequence at one primer site; return the primer with
     the valid new sequences added."""
@@ -153,6 +180,14 @@ def check_side(
         logger.warning(f"{name}: {status} between the sequences found here")
 
     current = set(existing.seqs())
+    divergence = cloud_divergence(kmer.seqs(), current)
+    if divergence is not None and divergence > MAX_CLOUD_DIVERGENCE:
+        logger.critical(
+            f"[bold red]{name}: primers found at this site do not match the existing "
+            f"cloud ({divergence:.0%} mismatch) — possible reference/index mismatch[/bold red]"
+        )
+        if mismatched_sites is not None:
+            mismatched_sites.append(name)
     new_seqs, new_counts = [], []
     statuses = kmer.statuses() or [[] for _ in kmer.seqs()]
     for seq, count, tags in zip(kmer.seqs(), kmer.counts(), statuses, strict=True):
@@ -196,7 +231,7 @@ def repair(
     with open(config_path) as f:
         base_cfg = json.load(f)
 
-    msa_data = base_cfg["msa_data"]
+    msa_data = dict(base_cfg.get("msa_data") or {})
 
     # Parse params from the config
     config = Config(**base_cfg)
@@ -266,7 +301,7 @@ def repair(
     with open(msa_path, "rb") as f:
         msa_checksum = hashlib.file_digest(f, "md5").hexdigest()
 
-    current_msa_index = max([int(x) for x in base_cfg["msa_data"].keys()])
+    current_msa_index = max((int(x) for x in base_cfg["msa_data"].keys()), default=-1)
     base_cfg["msa_data"][str(current_msa_index + 1)] = {
         "msa_name": msa_obj.name,
         "msa_path": str("work/" + msa_path.name),
@@ -294,7 +329,7 @@ def repair(
     # Get all the seqs in each pool
     n_pools = required_n_pools(all_primerpairs, config.n_pools)
     seqs_bytes_in_pools = [[] for _ in range(n_pools)]
-    for pp in primerpairs_in_msa:
+    for pp in all_primerpairs:
         seqs_bytes_in_pools[pp.pool].extend(
             [*pp.fprimer.seqs_bytes(), *pp.rprimer.seqs_bytes()]
         )
@@ -305,7 +340,8 @@ def repair(
 
     ref_to_msa = msa_obj._ref_to_msa
     fp_sites = {
-        pp.fprimer.end: ref_to_msa.get(pp.fprimer.end) for pp in primerpairs_in_msa
+        pp.fprimer.end: fprimer_msa_end(ref_to_msa, pp.fprimer.end)
+        for pp in primerpairs_in_msa
     }
     rp_sites = {
         pp.rprimer.start: ref_to_msa.get(pp.rprimer.start) for pp in primerpairs_in_msa
@@ -322,6 +358,7 @@ def repair(
     fkmer_at = {fk.end: fk for fk in fkmers}
     rkmer_at = {rk.start: rk for rk in rkmers}
 
+    mismatched_sites: list[str] = []
     for pp in primerpairs_in_msa:
         pp.fprimer = check_side(
             pp,
@@ -333,6 +370,7 @@ def repair(
             seqs_bytes_in_pools,
             config,
             logger,
+            mismatched_sites=mismatched_sites,
         )
         pp.rprimer = check_side(
             pp,
@@ -344,6 +382,21 @@ def repair(
             seqs_bytes_in_pools,
             config,
             logger,
+            mismatched_sites=mismatched_sites,
+        )
+
+    if mismatched_sites:
+        preview = ", ".join(mismatched_sites[:5])
+        suffix = (
+            f" (and {len(mismatched_sites) - 5} more)"
+            if len(mismatched_sites) > 5
+            else ""
+        )
+        logger.critical(
+            f"[bold red]WARNING: {len(mismatched_sites)} primer site(s) had primers "
+            f"unrelated to the existing cloud: {preview}{suffix}. "
+            "Check that the repair MSA reference matches the original scheme coordinates "
+            "(e.g. no leading N padding or coordinate shift).[/bold red]"
         )
 
     # Write out the new bedfile
