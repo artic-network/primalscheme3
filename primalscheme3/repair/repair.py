@@ -224,6 +224,7 @@ def repair(
     output_dir: pathlib.Path,
     force: bool,
     pm: ProgressManager | None,
+    min_base_freq: float | None = None,
 ):
     OUTPUT_DIR = pathlib.Path(output_dir).absolute()  # Keep absolute path
 
@@ -235,10 +236,10 @@ def repair(
 
     # Parse params from the config
     config = Config(**base_cfg)
+    if min_base_freq is not None:
+        config.min_base_freq = min_base_freq
     base_cfg = config.to_dict()
     base_cfg["msa_data"] = msa_data
-
-    config.min_base_freq = 0.1
 
     # See if the output dir already exists
     if OUTPUT_DIR.is_dir() and not force:

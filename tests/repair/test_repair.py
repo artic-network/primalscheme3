@@ -288,6 +288,7 @@ def run_repair(
     outdir: pathlib.Path,
     bedfile_path: pathlib.Path = SCHEME_BED,
     config_path: pathlib.Path = SCHEME_CONFIG,
+    min_base_freq: float | None = None,
 ) -> tuple[pathlib.Path, str]:
     """Run repair on an MSA of ``msa_seqs``; returns the output dir and its log.
 
@@ -303,7 +304,15 @@ def run_repair(
     root.addHandler(capture)
     root.setLevel(logging.DEBUG)
     try:
-        repair(config_path, msa, bedfile_path, out, force=True, pm=None)
+        repair(
+            config_path,
+            msa,
+            bedfile_path,
+            out,
+            force=True,
+            pm=None,
+            min_base_freq=min_base_freq,
+        )
     finally:
         root.removeHandler(capture)
         root.setLevel(level)
@@ -376,15 +385,44 @@ class TestRepairEdgeCases(unittest.TestCase):
         shutil.rmtree(self.tmp, ignore_errors=True)
 
     def test_rare_variant_reported_as_minor_allele(self):
-        # Below min_base_freq (repair uses 0.1): reported, but not added
+        # Below min_base_freq (0.1): reported, not added, and recorded in config.json
         ref = read_reference()
         variant = snp(ref, SNP_POS)
         seqs = {CHROM: ref, **{f"ref{i}": ref for i in range(10)}, "var": variant}
-        out, log = run_repair(seqs, self.tmp)
+        out, log = run_repair(seqs, self.tmp, min_base_freq=0.1)
         self.assertIn(variant[SNP_POS - 10 : 51], log)
         self.assertIn("Minor allele", log)
         self.assertNotIn("Can be added", log)
         self.assertNotIn(variant[SNP_POS - 10 : 51], (out / "primer.bed").read_text())
+        cfg = json.loads((out / "config.json").read_text())
+        self.assertEqual(cfg["min_base_freq"], 0.1)
+
+    def test_respects_config_min_base_freq(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        seqs = {CHROM: ref, **{f"ref{i}": ref for i in range(10)}, "var": variant}
+
+        # SCHEME_CONFIG has min_base_freq=0.0: 1-of-12 variant should be added
+        out_default, _ = run_repair(seqs, self.tmp)
+        self.assertIn(
+            variant[SNP_POS - 10 : 51], (out_default / "primer.bed").read_text()
+        )
+
+        # Explicit config.json min_base_freq=0.2: 1-of-12 variant is rejected and 0.2 preserved
+        cfg_data = json.loads(SCHEME_CONFIG.read_text())
+        cfg_data["min_base_freq"] = 0.2
+        cfg_path = self.tmp / "config.json"
+        cfg_path.write_text(json.dumps(cfg_data))
+        out_high = self.tmp / "high"
+        out_high.mkdir()
+        out_dir, log = run_repair(seqs, out_high, config_path=cfg_path)
+        self.assertIn("Minor allele", log)
+        self.assertNotIn(
+            variant[SNP_POS - 10 : 51], (out_dir / "primer.bed").read_text()
+        )
+        self.assertEqual(
+            json.loads((out_dir / "config.json").read_text())["min_base_freq"], 0.2
+        )
 
     def test_downsample_config_does_not_trigger_downsampling(self):
         ref = read_reference()

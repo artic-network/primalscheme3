@@ -575,6 +575,14 @@ def repair_mode(
         pathlib.Path, typer.Option(help="The output directory", dir_okay=True)
     ],
     force: Annotated[bool, typer.Option(help="Override the output directory")] = False,
+    min_base_freq: Annotated[
+        float | None,
+        typer.Option(
+            help="Min frequency for a variant to be added [0<=x<=1]. Defaults to config.json",
+            min=0.0,
+            max=1.0,
+        ),
+    ] = None,
 ):
     """
     Repairs a primer scheme via adding more primers to account for new mutations
@@ -589,6 +597,7 @@ def repair_mode(
         pm=pm,
         output_dir=output,
         msa_path=msa,
+        min_base_freq=min_base_freq,
     )
 
 

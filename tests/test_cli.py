@@ -73,5 +73,67 @@ class TestDownsampleOptions(unittest.TestCase):
                 self.assertNotEqual(result.exit_code, 0)
 
 
+class TestRepairCliOptions(unittest.TestCase):
+    BED = "tests/test_data/test_scheme/primer.bed"
+    CFG = "tests/test_data/test_scheme/config.json"
+
+    def test_shown_in_help(self):
+        result = CliRunner().invoke(
+            app, ["repair-mode", "--help"], env={"COLUMNS": "200"}
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("--min-base-freq", ANSI.sub("", result.output))
+
+    def test_min_base_freq_forwarded(self):
+        for extra_args, expected in (
+            ([], None),
+            (["--min-base-freq", "0.1"], 0.1),
+        ):
+            with (
+                self.subTest(extra_args=extra_args),
+                tempfile.TemporaryDirectory() as d,
+                mock.patch("primalscheme3.cli.repair") as run,
+            ):
+                out = str(pathlib.Path(d) / "out")
+                result = CliRunner().invoke(
+                    app,
+                    [
+                        "repair-mode",
+                        "--bedfile",
+                        self.BED,
+                        "--msa",
+                        MSA,
+                        "--config",
+                        self.CFG,
+                        "--output",
+                        out,
+                        *extra_args,
+                    ],
+                )
+                self.assertEqual(result.exit_code, 0, result.output)
+                self.assertEqual(run.call_args.kwargs["min_base_freq"], expected)
+
+    def test_out_of_range_rejected(self):
+        for value in ("-0.1", "1.5"):
+            with self.subTest(value=value):
+                result = CliRunner().invoke(
+                    app,
+                    [
+                        "repair-mode",
+                        "--bedfile",
+                        self.BED,
+                        "--msa",
+                        MSA,
+                        "--config",
+                        self.CFG,
+                        "--output",
+                        "x",
+                        "--min-base-freq",
+                        value,
+                    ],
+                )
+                self.assertNotEqual(result.exit_code, 0)
+
+
 if __name__ == "__main__":
     unittest.main()
