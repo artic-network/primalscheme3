@@ -19,6 +19,8 @@ uv sync
 uv run primalscheme3
 ```
 
+For calling primalscheme3 from Python, see [Using primalscheme3 as a library](docs/library.md).
+
 # `PrimalScheme3`
 
 **Usage**:
