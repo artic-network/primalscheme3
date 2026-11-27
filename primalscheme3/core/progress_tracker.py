@@ -42,7 +42,9 @@ class ProgressTracker(tqdm):
             self.count = count
 
         if update:
-            self.update(self.n - old_n)
+            step = self.n - old_n
+            self.n = old_n
+            self.update(step)
 
         if flush:
             self.refresh()
@@ -50,7 +52,8 @@ class ProgressTracker(tqdm):
 
 
 class ProgressManager:
-    _subprocess: None | ProgressTracker
+    _subprocess: None | ProgressTracker = None
+    _status = None
 
     def signal(self):
         pass

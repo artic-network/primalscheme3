@@ -114,6 +114,14 @@ class TestConfig(unittest.TestCase):
         ):
             self.assertEqual(new, old)
 
+    def test_float_thermo_params_not_truncated(self):
+        cfg = Config(primer_hairpin_th_max=47.5, primer_annealing_tempc=64.5)
+        self.assertEqual(cfg.primer_hairpin_th_max, 47.5)
+        self.assertEqual(cfg.primer_annealing_tempc, 64.5)
+        reloaded = Config(**json.loads(json.dumps(cfg.to_dict())))
+        self.assertEqual(reloaded.primer_hairpin_th_max, 47.5)
+        self.assertEqual(reloaded.primer_annealing_tempc, 64.5)
+
 
 if __name__ == "__main__":
     unittest.main()

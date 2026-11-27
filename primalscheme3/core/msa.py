@@ -259,13 +259,6 @@ class MSA:
         self.fkmers = []
         self.rkmers = []
 
-        # digester
-        self.create_digester(
-            path=path,
-            ncores=config.ncores,
-            remap=config.mapping == MappingType.FIRST,
-        )
-
         # Read in the MSA
         try:
             self.array, self._seq_dict = parse_msa(path)
@@ -274,6 +267,13 @@ class MSA:
             if self.logger:
                 self.logger.error(f"MSA: {self.name} failed QC: {e}")
             raise e
+
+        # digester
+        self.create_digester(
+            path=path,
+            ncores=config.ncores,
+            remap=config.mapping == MappingType.FIRST,
+        )
 
         # Create the mapping arrays + set chrom name
         self.set_reference_genome(config.mapping)

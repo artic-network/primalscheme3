@@ -63,19 +63,19 @@ class Config:
     _primer_size_hgc_min: int = 17
     _primer_size_hgc_max: int = 30
     _primer_gc_default_min: int = 30
-    _primer_gc_default_max: int = 55
+    _primer_gc_default_max: int = 60
     _primer_gc_hgc_min: int = 30
     _primer_gc_hgc_max: int = 67
     # Thermo
     primer_tm_min: float = 59.5
     primer_tm_max: float = 62.5
-    primer_annealing_tempc = 65
+    primer_annealing_tempc: float = 65.0
     primer_annealing_prop: float | None = None
     primer_annealing_diff: float = 8.0
     _primer_annealing_prop_default: float = 30.0
     use_annealing: bool = False
 
-    primer_hairpin_th_max: float = 55
+    primer_hairpin_th_max: float = 55.0
     primer_homopolymer_max: int = 5
     primer_max_walk: int = 80
     # MatchDB Settings

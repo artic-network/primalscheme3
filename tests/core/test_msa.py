@@ -26,6 +26,20 @@ class TestMSA(unittest.TestCase):
             config=self.config,
         )
 
+    def test_create_msa_diff_length_raises_invalid_length(self):
+        pm = ProgressManager()
+        diff_len = pathlib.Path(
+            "tests/test_data/test_msa/test_msa_diff_length.fasta"
+        ).absolute()
+        with self.assertRaises(MSAFileInvalidLength):
+            _ = MSA(
+                name="diff_len",
+                path=diff_len,
+                msa_index=0,
+                progress_manager=pm,
+                config=self.config,
+            )
+
 
 class TestParseMSA(unittest.TestCase):
     def setUp(self):
