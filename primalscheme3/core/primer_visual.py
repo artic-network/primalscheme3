@@ -1,4 +1,5 @@
 import pathlib
+from dataclasses import dataclass
 
 import numpy as np
 import plotly.graph_objects as go
@@ -186,32 +187,65 @@ def _gap_slice_seq(
     forward: bool,
 ) -> str:
     if forward:
-        slice_data = array[genome_index, max(0, msa_index - length) : msa_index]
+        slice_data = array[genome_index, max(0, msa_index - length) : msa_index].copy()
         slice_data[slice_data == ""] = "-"
         return "".join(slice_data)
-    slice_data = array[genome_index, msa_index : msa_index + length]
+    slice_data = array[genome_index, msa_index : msa_index + length].copy()
     slice_data[slice_data == ""] = "-"
     return reverse_complement("".join(slice_data))
 
 
-def primer_mismatch_heatmap(
+MISMATCH_TSV_HEADER = "\t".join(
+    (
+        "chrom",
+        "genome",
+        "primer",
+        "mismatches",
+        "best_primer",
+        "primer_seq",
+        "genome_seq",
+    )
+)
+
+
+@dataclass
+class MismatchCell:
+    """
+    One genome at one primer site. mismatches is None when the genome has a gap there.
+    """
+
+    mismatches: int | None
+    best_primer: str
+    primer_seq: str
+    genome_seq: str
+
+
+@dataclass
+class PrimerMismatches:
+    """
+    The mismatches between each genome in an MSA and each primer site. cells[genome][primer]
+    """
+
+    chrom: str
+    ref_name: str
+    genomes: list[str]
+    primers: list[str]
+    cells: list[list[MismatchCell]]
+
+
+def primer_mismatches(
     array: np.ndarray,
     seqdict: dict,
     bedfile: pathlib.Path,
-    include_seqs: bool = True,
-    offline_plots: bool = True,
     mapping: MappingType = MappingType.FIRST,
-) -> str:
+) -> PrimerMismatches:
     """
-    Create a heatmap of primer mismatches in an MSA.
+    The mismatches between the primers in a bedfile and each genome in an MSA.
     :param array: The MSA array.
     :param seqdict: The sequence dictionary.
     :param bedfile: The bedfile of primers.
-    :param include_seqs: Reduces plot size by removing hovertext.
     :raises: UsageError
     """
-    # Read in the bedfile
-
     _header, bedlines = BedLineParser.from_file(bedfile)
 
     # Find the mapping genome
@@ -233,14 +267,16 @@ def primer_mismatch_heatmap(
         )
     # If consensus mapping ensure only one chrom in bedfile
     elif mapping == MappingType.CONSENSUS:
-        primary_ref = ["Consensus"]
         if len(bed_chrom_names) > 1:
             raise UsageError(
                 f"Primer chrom names ({', '.join(bed_chrom_names)}) not found in MSA ({', '.join(seqdict.keys())})"
             )
+        ref_name = "Consensus"
+        chrom = next(iter(bed_chrom_names), "")
     else:  # mapping == MappingType.FIRST & len(primary_ref) > 0
         # Filter the bedlines for only the reference genome
         bedlines = [bedline for bedline in bedlines if bedline.chrom in primary_ref]
+        ref_name = chrom = sorted(primary_ref)[0]
 
     # Create mapping array
     # Find index of primary ref
@@ -255,18 +291,10 @@ def primer_mismatch_heatmap(
     ref_index_to_msa_dict = ref_index_to_msa(mapping_array)
 
     basename_to_line = _group_bedlines_by_site(bedlines)
-    basename_to_index = {bn: i for i, bn in enumerate(basename_to_line.keys())}
-
-    # Create the scoremap
-    scoremap = np.empty((array.shape[0], len(basename_to_line)))
-    scoremap.fill(None)
-    textmap = np.empty((array.shape[0], len(basename_to_line)), dtype="str")
-    textmap.fill("None")
-    textmap = textmap.tolist()
+    cells: list[list[MismatchCell]] = [[] for _ in range(array.shape[0])]
 
     # Evaluate each site, extracting a separate MSA slice per distinct 3' anchor
-    for bn, lines in basename_to_line.items():
-        col = basename_to_index[bn]
+    for lines in basename_to_line.values():
         forward = lines[0].primer_class_str == "LEFT"
         anchor_groups = []
         for anchor, anchor_lines in _group_lines_by_anchor(lines, forward).items():
@@ -299,22 +327,77 @@ def primer_mismatch_heatmap(
                     break
 
             if best_line is None or best_genome_seq is None:
-                msa_index0, len_max0, _, anchor_lines0 = anchor_groups[0]
+                msa_index0, len_max0, _, _ = anchor_groups[0]
                 gap_seq = _gap_slice_seq(
                     array, genome_index, msa_index0, len_max0, forward
                 )
-                textmap[genome_index][col] = PlotlyText(
-                    primer_seq=anchor_lines0[0].sequence,
-                    genome_seq=gap_seq,
-                    primer_name=bn,
-                ).format_str()
+                cells[genome_index].append(MismatchCell(None, "", "", gap_seq))
             else:
-                scoremap[genome_index, col] = best_score
-                textmap[genome_index][col] = PlotlyText(
-                    primer_seq=best_line.sequence,
-                    genome_seq=best_genome_seq,
-                    primer_name=best_line.primername,
-                ).format_str()
+                cells[genome_index].append(
+                    MismatchCell(
+                        mismatches=best_score,
+                        best_primer=best_line.primername,
+                        primer_seq=best_line.sequence,
+                        genome_seq=best_genome_seq[-len(best_line.sequence) :],
+                    )
+                )
+
+    return PrimerMismatches(
+        chrom=chrom,
+        ref_name=ref_name,
+        genomes=list(seqdict.keys()),
+        primers=list(basename_to_line.keys()),
+        cells=cells,
+    )
+
+
+def mismatch_tsv_rows(data: PrimerMismatches) -> str:
+    """
+    One line per genome and primer site, in MISMATCH_TSV_HEADER's columns. No header.
+    """
+    lines = []
+    for genome, row in zip(data.genomes, data.cells, strict=True):
+        for primer, cell in zip(data.primers, row, strict=True):
+            mismatches = "" if cell.mismatches is None else str(cell.mismatches)
+            lines.append(
+                "\t".join(
+                    (
+                        data.chrom,
+                        genome,
+                        primer,
+                        mismatches,
+                        cell.best_primer,
+                        cell.primer_seq,
+                        cell.genome_seq,
+                    )
+                )
+                + "\n"
+            )
+    return "".join(lines)
+
+
+def mismatch_heatmap_html(
+    data: PrimerMismatches, include_seqs: bool = True, offline_plots: bool = True
+) -> str:
+    """
+    The primer mismatch heatmap as html.
+    :param include_seqs: Reduces plot size by removing hovertext.
+    """
+    scoremap = [
+        [np.nan if cell.mismatches is None else cell.mismatches for cell in row]
+        for row in data.cells
+    ]
+    textmap = [
+        [
+            PlotlyText(
+                primer_name=cell.best_primer or primer,
+                primer_seq=cell.primer_seq,
+                genome_seq=cell.genome_seq,
+            ).format_str()
+            for primer, cell in zip(data.primers, row, strict=True)
+        ]
+        for row in data.cells
+    ]
 
     # Hovertemplate string
     if include_seqs:
@@ -329,8 +412,8 @@ def primer_mismatch_heatmap(
     fig = go.Figure(
         data=go.Heatmap(
             z=scoremap,
-            x=list(basename_to_line.keys()),
-            y=[x for x in seqdict.keys()],
+            x=data.primers,
+            y=data.genomes,
             colorscale="Viridis",
             zmin=0,
             zmax=6,
@@ -344,7 +427,7 @@ def primer_mismatch_heatmap(
     fig.update_layout(
         font=dict(family="Courier New, monospace"),
         hoverlabel=dict(font_family="Courier New, monospace"),
-        title_text=f"Primer Mismatches: {list(primary_ref)[0]}",
+        title_text=f"Primer Mismatches: {data.ref_name}",
     )
     fig.update_yaxes(autorange="reversed")
 
@@ -362,6 +445,30 @@ def primer_mismatch_heatmap(
 
     return fig.to_html(
         include_plotlyjs=True if offline_plots else "cdn", full_html=True
+    )
+
+
+def primer_mismatch_heatmap(
+    array: np.ndarray,
+    seqdict: dict,
+    bedfile: pathlib.Path,
+    include_seqs: bool = True,
+    offline_plots: bool = True,
+    mapping: MappingType = MappingType.FIRST,
+) -> str:
+    """
+    Create a heatmap of primer mismatches in an MSA.
+    :param array: The MSA array.
+    :param seqdict: The sequence dictionary.
+    :param bedfile: The bedfile of primers.
+    :param include_seqs: Reduces plot size by removing hovertext.
+    :raises: UsageError
+    """
+    data = primer_mismatches(
+        array=array, seqdict=seqdict, bedfile=bedfile, mapping=mapping
+    )
+    return mismatch_heatmap_html(
+        data, include_seqs=include_seqs, offline_plots=offline_plots
     )
 
 

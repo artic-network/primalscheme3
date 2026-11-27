@@ -15,6 +15,7 @@ from primalscheme3.core.msa import MSA
 from primalscheme3.core.multiplex import Multiplex
 from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.regions import Region
 
 SCHEME_DIR = pathlib.Path("tests/test_data/test_scheme").absolute()
 
@@ -65,9 +66,19 @@ class TestWriteOutputs(unittest.TestCase):
                 "plot.html",
                 "primer.html",
                 "work/qc.json",
+                "work/primer_mismatches.tsv",
                 "work/primer_thermo.html",
             ):
                 self.assertTrue((out / name).stat().st_size > 0, name)
+
+            tsv_lines = (
+                (out / "work" / "primer_mismatches.tsv").read_text().splitlines()
+            )
+            self.assertEqual(
+                tsv_lines[0],
+                "chrom\tgenome\tprimer\tmismatches\tbest_primer\tprimer_seq\tgenome_seq",
+            )
+            self.assertGreater(len(tsv_lines), 1)
 
             qc = json.loads((out / "work" / "qc.json").read_text())
             self.assertIn("reference", qc)
@@ -86,6 +97,19 @@ class TestWriteOutputs(unittest.TestCase):
                 cfg["primer_scorer_model"], multiplex.config.primer_scorer_model
             )
             self.assertEqual(cfg["primer_scorer_model_sha256"], "deadbeef")
+            bed_pools = [
+                line.split("\t")[4]
+                for line in (out / "primer.bed").read_text().splitlines()
+                if line and not line.startswith("#")
+            ]
+            self.assertEqual(cfg["primer_counts"]["total"], len(bed_pools))
+            self.assertEqual(
+                cfg["primer_counts"]["per_pool"],
+                {
+                    pool: bed_pools.count(pool)
+                    for pool in cfg["primer_counts"]["per_pool"]
+                },
+            )
 
     def test_mapping_first_and_invalid_mapping(self):
         multiplex = build_multiplex()
@@ -104,9 +128,27 @@ class TestWriteOutputs(unittest.TestCase):
 
             out_bad = pathlib.Path(d) / "bad"
             (out_bad / "work").mkdir(parents=True)
-            multiplex.config.mapping = "invalid"  # type: ignore[assignment]
+            object.__setattr__(multiplex.config, "mapping", "invalid")
             with self.assertRaises(ValueError):
                 write_outputs(multiplex, out_bad, {}, logger, pm=None)
+
+    def test_regions_sets_covered_region_attribute(self):
+        multiplex = build_multiplex()
+        regions = [Region("MN908947.3", 200, 400, "target_a", 1)]
+        with tempfile.TemporaryDirectory(dir="tests/core") as d:
+            out = pathlib.Path(d)
+            (out / "work").mkdir()
+            write_outputs(
+                multiplex,
+                out,
+                {},
+                logging.getLogger("test_outputs"),
+                regions=regions,
+                pm=None,
+            )
+            bed_text = (out / "primer.bed").read_text()
+            self.assertIn("# cr=CoveredRegions", bed_text)
+            self.assertIn("cr=target_a", bed_text)
 
     def test_skips_primer_heatmap_when_msa_has_no_primers(self):
         multiplex = build_multiplex(add_primers=False)

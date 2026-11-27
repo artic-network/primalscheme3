@@ -12,14 +12,18 @@ from primalscheme3.core.errors import UsageError
 from primalscheme3.core.mapping import generate_consensus, generate_reference
 from primalscheme3.core.multiplex import Multiplex
 from primalscheme3.core.primer_visual import (
+    MISMATCH_TSV_HEADER,
+    mismatch_heatmap_html,
+    mismatch_tsv_rows,
     plot_primer_thermo_profile_html,
-    primer_mismatch_heatmap,
+    primer_mismatches,
 )
 from primalscheme3.core.progress_tracker import (
     CHROM_FILE_CREATION,
     PROCESS_OUTPUTS,
     ProgressManager,
 )
+from primalscheme3.core.regions import Region
 
 OUTPUT_STEPS = 7
 
@@ -30,6 +34,7 @@ def write_outputs(
     cfg_dict: dict,
     logger,
     offline_plots: bool = False,
+    regions: list[Region] | None = None,
     pm: ProgressManager | None = None,
 ) -> None:
     """
@@ -50,7 +55,7 @@ def write_outputs(
         )
         progress.manual_update(n=0, total=OUTPUT_STEPS)
 
-    primer_bed_str = multiplex.to_bed()
+    primer_bed_str = multiplex.to_bed(regions=regions)
     (output_dir / "primer.bed").write_text(primer_bed_str)
     if progress:
         progress.manual_update(n=1, update=True)
@@ -87,7 +92,15 @@ def write_outputs(
     # Set during downsampling, after cfg_dict was taken
     cfg_dict["primer_scorer_model"] = config.primer_scorer_model
     cfg_dict["primer_scorer_model_sha256"] = config.primer_scorer_model_sha256
-    (output_dir / "config.json").write_text(json.dumps(cfg_dict, sort_keys=True))
+    primer_counts = multiplex.primer_counts()
+    cfg_dict["primer_counts"] = primer_counts
+    pool_summary = ", ".join(
+        f"pool {pool}: {count}" for pool, count in primer_counts["per_pool"].items()
+    )
+    logger.info(f"Primers: {primer_counts['total']} total ({pool_summary})")
+    (output_dir / "config.json").write_text(
+        json.dumps(cfg_dict, sort_keys=True, indent=2) + "\n"
+    )
     if progress:
         progress.manual_update(n=4, update=True)
 
@@ -100,7 +113,9 @@ def write_outputs(
             ),
             "n_gaps": len(multiplex.get_coverage_gaps(msa_index)),
         }
-    (output_dir / "work" / "qc.json").write_text(json.dumps(qc_data, sort_keys=True))
+    (output_dir / "work" / "qc.json").write_text(
+        json.dumps(qc_data, sort_keys=True, indent=2) + "\n"
+    )
 
     (output_dir / "work" / "primer_thermo.html").write_text(
         plot_primer_thermo_profile_html(
@@ -124,22 +139,31 @@ def write_outputs(
     if progress:
         progress.manual_update(n=6, update=True)
 
+    mismatch_rows = []
     with open(output_dir / "primer.html", "w") as outfile:
         for i, msa_obj in enumerate(msa_dict.values()):
             try:
-                outfile.write(
-                    primer_mismatch_heatmap(
-                        array=msa_obj.array.copy(),
-                        seqdict=msa_obj._seq_dict,
-                        bedfile=output_dir / "primer.bed",
-                        offline_plots=True if offline_plots and i == 0 else False,
-                        mapping=config.mapping,
-                    )
+                mismatches = primer_mismatches(
+                    array=msa_obj.array,
+                    seqdict=msa_obj._seq_dict,
+                    bedfile=output_dir / "primer.bed",
+                    mapping=config.mapping,
                 )
             except UsageError:
                 logger.warning(
                     f"No Primers found for {msa_obj._chrom_name}. Skipping Plot!"
                 )
+                continue
+            outfile.write(
+                mismatch_heatmap_html(
+                    mismatches,
+                    offline_plots=True if offline_plots and i == 0 else False,
+                )
+            )
+            mismatch_rows.append(mismatch_tsv_rows(mismatches))
+    (output_dir / "work" / "primer_mismatches.tsv").write_text(
+        MISMATCH_TSV_HEADER + "\n" + "".join(mismatch_rows)
+    )
 
     if progress:
         progress.manual_update(n=OUTPUT_STEPS, update=True)
