@@ -1,31 +1,16 @@
 import hashlib
-import json
 import pathlib
-from time import sleep
-
-import dnaio
 
 # Interaction checker
 from primalscheme3.core.bedfiles import (
     read_in_extra_primers,
 )
-from primalscheme3.core.config import Config, MappingType
-from primalscheme3.core.create_report_data import (
-    generate_all_plotdata,
-)
-from primalscheme3.core.create_reports import generate_all_plots_html
+from primalscheme3.core.config import Config
 from primalscheme3.core.errors import DigestionFailNoPrimerPairs, UsageError
 from primalscheme3.core.logger import setup_rich_logger
-from primalscheme3.core.mapping import (
-    generate_consensus,
-    generate_reference,
-)
 from primalscheme3.core.mismatches import MatchDB, background_checksums
 from primalscheme3.core.msa import MSA
-from primalscheme3.core.primer_visual import (
-    plot_primer_thermo_profile_html,
-    primer_mismatch_heatmap,
-)
+from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
 from primalscheme3.scheme.classes import Scheme, SchemeReturn
 
@@ -296,135 +281,10 @@ def schemecreate(
         logger.info(table)
     cfg_dict["pair_checks"] = scheme.check_summary()
 
-    # Create the progress tracker for the final steps
+    # Write output files
     logger.info("Writing output files")
-    upload_steps = 8
-    upload_pt = pm.create_sub_progress(
-        iter=None,
-        chrom="file creation",
-        process="Creating output files",
-        leave=False,
-        bar_format="{l_bar}{bar}",
-        unit="%",
+    write_outputs(
+        scheme, OUTPUT_DIR, cfg_dict, logger, offline_plots=offline_plots, pm=pm
     )
-    upload_pt.manual_update(n=0, total=upload_steps)
-
-    # Write primer bed file
-    with open(OUTPUT_DIR / "primer.bed", "w") as outfile:
-        primer_bed_str = scheme.to_bed()
-        outfile.write(primer_bed_str)
-    upload_pt.manual_update(n=1, update=True)
-
-    # Write amplicon bed file
-    with open(OUTPUT_DIR / "amplicon.bed", "w") as outfile:
-        amp_bed_str = scheme.to_amplicons(trim_primers=False)
-        outfile.write(amp_bed_str)
-    with open(OUTPUT_DIR / "primertrim.amplicon.bed", "w") as outfile:
-        outfile.write(scheme.to_amplicons(trim_primers=True))
-    upload_pt.manual_update(n=2, update=True)
-
-    # Write all the consensus sequences to a single file
-    with dnaio.FastaWriter(
-        OUTPUT_DIR / "reference.fasta", line_length=60
-    ) as reference_outfile:
-        for msa_obj in msa_dict.values():
-            if config.mapping == MappingType.FIRST:
-                seq_str = generate_reference(msa_obj.array)
-            elif config.mapping == MappingType.CONSENSUS:
-                seq_str = generate_consensus(msa_obj.array)
-            else:
-                raise ValueError("Mapping must be 'first' or 'consensus'")
-
-            reference_outfile.write(
-                dnaio.SequenceRecord(name=msa_obj._chrom_name, sequence=seq_str)
-            )
-
-    upload_pt.manual_update(n=3, update=True)
-
-    # Create all hashes
-    ## Generate the bedfile hash, and add it into the config
-    primer_md5 = hashlib.md5("\n".join(primer_bed_str).encode()).hexdigest()
-    cfg_dict["primer.bed.md5"] = primer_md5
-
-    ## Generate the amplicon hash, and add it into the config
-    amp_md5 = hashlib.md5(amp_bed_str.encode()).hexdigest()
-    cfg_dict["amplicon.bed.md5"] = amp_md5
-
-    ## Read in the reference file and generate the hash
-    with open(OUTPUT_DIR / "reference.fasta") as reference_outfile:
-        ref_md5 = hashlib.md5(reference_outfile.read().encode()).hexdigest()
-    cfg_dict["reference.fasta.md5"] = ref_md5
-
-    # Write the config dict to file
-    # Set during downsampling, after cfg_dict was taken
-    cfg_dict["primer_scorer_model"] = config.primer_scorer_model
-    cfg_dict["primer_scorer_model_sha256"] = config.primer_scorer_model_sha256
-    with open(OUTPUT_DIR / "config.json", "w") as outfile:
-        outfile.write(json.dumps(cfg_dict, sort_keys=True))
-
-    upload_pt.manual_update(n=4, update=True)
-
-    # Create qc coverage data
-    qc_data = {}
-    for msa_index, msa_obj in msa_dict.items():
-        msa_data = {"coverage": scheme.get_coverage_percent(msa_index)}
-        msa_data["n_amplicons"] = len(
-            [x for x in scheme._last_pp_added if x.msa_index == msa_index]
-        )
-        msa_data["n_gaps"] = len(scheme.get_coverage_gaps(msa_index))
-        qc_data[msa_obj.name] = msa_data
-
-    with open(OUTPUT_DIR / "work" / "qc.json", "w") as outfile:
-        outfile.write(json.dumps(qc_data, sort_keys=True))
-
-    ## DO THIS LAST AS THIS CAN TAKE A LONG TIME
-
-    # Create primer thermo profiles
-    with open(OUTPUT_DIR / "work" / "primer_thermo.html", "w") as outfile:
-        outfile.write(
-            plot_primer_thermo_profile_html(
-                OUTPUT_DIR / "primer.bed",
-                config,
-                offline_plots=offline_plots,
-            )
-        )
-
-    # Writing plot data
-    plot_data = generate_all_plotdata(
-        list(msa_dict.values()),
-        OUTPUT_DIR / "work",
-        last_pp_added=scheme._last_pp_added,
-    )
-    upload_pt.manual_update(n=5, update=True)
-
-    # Write the plot
-    with open(OUTPUT_DIR / "plot.html", "w") as outfile:
-        outfile.write(
-            generate_all_plots_html(plot_data, OUTPUT_DIR, offline_plots=offline_plots)
-        )
-    upload_pt.manual_update(n=6, update=True)
-    with open(OUTPUT_DIR / "primer.html", "w") as outfile:
-        for i, msa_obj in enumerate(msa_dict.values()):
-            try:
-                outfile.write(
-                    primer_mismatch_heatmap(
-                        array=msa_obj.array,
-                        seqdict=msa_obj._seq_dict,
-                        bedfile=OUTPUT_DIR / "primer.bed",
-                        offline_plots=True if offline_plots and i == 0 else False,
-                        mapping=config.mapping,
-                    )
-                )
-            except UsageError:
-                logger.warning(
-                    f"No Primers found for {msa_obj._chrom_name}. Skipping Plot!"
-                )
-
-    upload_pt.manual_update(n=7, update=True)
-
-    # Close the progress tracker
-    upload_pt.manual_update(n=upload_steps, update=True)
-    sleep(0.5)  # Sleep to allow the progress bar to finish
-    upload_pt.close()
 
     logger.info("Completed Successfully")

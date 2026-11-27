@@ -2,6 +2,9 @@ from collections.abc import Iterator
 
 from tqdm import tqdm
 
+CHROM_FILE_CREATION = "file creation"
+PROCESS_OUTPUTS = "Creating output files"
+
 
 class ProgressTracker(tqdm):
     def __init__(self, parent, process, iterable, chrom, count=0, *args, **kwargs):

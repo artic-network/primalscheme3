@@ -1,27 +1,18 @@
 # Core imports
 import hashlib
-import json
 
 # General import
 import pathlib
 import shutil
 import sys
 
-import dnaio
-
 # version import
 from primalscheme3.core.bedfiles import read_in_extra_primers
-from primalscheme3.core.config import Config, MappingType
-from primalscheme3.core.create_report_data import generate_all_plotdata
-from primalscheme3.core.create_reports import generate_all_plots_html
+from primalscheme3.core.config import Config
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
-from primalscheme3.core.mapping import generate_consensus, generate_reference
 from primalscheme3.core.mismatches import MatchDB, background_checksums
-from primalscheme3.core.primer_visual import (
-    plot_primer_thermo_profile_html,
-    primer_mismatch_heatmap,
-)
+from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
 
 # Module imports
@@ -444,99 +435,8 @@ def panelcreate(
     logger.info(
         "Writing outputs...",
     )
-    # Write primer bed file
-    with open(OUTPUT_DIR / "primer.bed", "w") as outfile:
-        primer_bed_str = panel.to_bed()
-        outfile.write(primer_bed_str)
-
-    # Write amplicon bed file
-    with open(OUTPUT_DIR / "amplicon.bed", "w") as outfile:
-        amp_bed_str = panel.to_amplicons(trim_primers=False)
-        outfile.write(amp_bed_str)
-    with open(OUTPUT_DIR / "primertrim.amplicon.bed", "w") as outfile:
-        outfile.write(panel.to_amplicons(trim_primers=True))
-
-    # Write all the consensus sequences to a single file
-    # Write all the consensus sequences to a single file
-    with dnaio.FastaWriter(
-        OUTPUT_DIR / "reference.fasta", line_length=60
-    ) as reference_outfile:
-        for msa_obj in msa_dict.values():
-            if config.mapping == MappingType.FIRST:
-                seq_str = generate_reference(msa_obj.array)
-            elif config.mapping == MappingType.CONSENSUS:
-                seq_str = generate_consensus(msa_obj.array)
-            else:
-                raise ValueError("Mapping must be 'first' or 'consensus'")
-
-            reference_outfile.write(
-                dnaio.SequenceRecord(name=msa_obj._chrom_name, sequence=seq_str)
-            )
-
-    # Generate all the hashes
-    ## Generate the bedfile hash, and add it into the config
-    primer_md5 = hashlib.md5("\n".join(primer_bed_str).encode()).hexdigest()
-    config_dict["primer.bed.md5"] = primer_md5
-
-    ## Generate the amplicon hash, and add it into the config
-    amp_md5 = hashlib.md5(amp_bed_str.encode()).hexdigest()
-    config_dict["amplicon.bed.md5"] = amp_md5
-
-    ## Read in the reference file and generate the hash
-    with open(OUTPUT_DIR / "reference.fasta") as reference_outfile:
-        ref_md5 = hashlib.md5(reference_outfile.read().encode()).hexdigest()
-    config_dict["reference.fasta.md5"] = ref_md5
-
-    # Write the config dict to file
-    # Add the bedfile to the cfg
     config_dict["region_bedfile"] = str(region_bedfile)
     config_dict["input_bedfile"] = str(input_bedfile)
-    # Set during downsampling, after config_dict was taken
-    config_dict["primer_scorer_model"] = config.primer_scorer_model
-    config_dict["primer_scorer_model_sha256"] = config.primer_scorer_model_sha256
-    with open(OUTPUT_DIR / "config.json", "w") as outfile:
-        outfile.write(json.dumps(config_dict, sort_keys=True))
-
-    ## DO THIS LAST AS THIS CAN TAKE A LONG TIME
-
-    # Create primer thermo profiles
-    with open(OUTPUT_DIR / "work" / "primer_thermo.html", "w") as outfile:
-        outfile.write(
-            plot_primer_thermo_profile_html(
-                OUTPUT_DIR / "primer.bed",
-                config,
-                offline_plots=offline_plots,
-            )
-        )
-
-    # Writing plot data
-    plot_data = generate_all_plotdata(
-        list(msa_dict.values()),
-        OUTPUT_DIR / "work",
-        last_pp_added=panel._last_pp_added,
-    )
-
-    # Write the plot
-    with open(OUTPUT_DIR / "plot.html", "w") as outfile:
-        outfile.write(
-            generate_all_plots_html(plot_data, OUTPUT_DIR, offline_plots=offline_plots)
-        )
-
-    with open(OUTPUT_DIR / "primer.html", "w") as outfile:
-        for i, msa_obj in enumerate(msa_dict.values()):
-            try:
-                outfile.write(
-                    primer_mismatch_heatmap(
-                        array=msa_obj.array,
-                        seqdict=msa_obj._seq_dict,
-                        bedfile=OUTPUT_DIR / "primer.bed",
-                        offline_plots=True if offline_plots and i == 0 else False,
-                        mapping=config.mapping,
-                    )
-                )
-            except UsageError:
-                logger.warning(
-                    f"No Primers found for {msa_obj._chrom_name}. Skipping Plot!"
-                )
+    write_outputs(panel, OUTPUT_DIR, config_dict, logger, offline_plots=offline_plots)
 
     logger.info("Completed Successfully")

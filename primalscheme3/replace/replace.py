@@ -7,18 +7,12 @@ from primalscheme3.core.bedfiles import (
     read_bedlines_to_bedprimerpairs,
 )
 from primalscheme3.core.config import Config
-from primalscheme3.core.create_report_data import (
-    generate_all_plotdata,
-)
-from primalscheme3.core.create_reports import generate_all_plots_html
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.mismatches import MatchDB, background_checksums
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.multiplex import Multiplex, PrimerPairCheck
-from primalscheme3.core.primer_visual import (
-    primer_mismatch_heatmap,
-)
+from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
 
 
@@ -225,10 +219,10 @@ def replace(
     cfg_dict = config.to_dict()
     cfg_dict["pair_checks"] = multiplex.check_summary()
     cfg_dict["background_data"] = background_checksums(config.background_genomes)
-    (output / "config.json").write_text(json.dumps(cfg_dict, sort_keys=True))
 
     # Write all valid primers to file
     if mode == ReplaceRunModes.ListAll:
+        (output / "config.json").write_text(json.dumps(cfg_dict, sort_keys=True))
         with open(output / "primer.bed", "w") as outfile:
             for i, pp in enumerate(valid_pp, 1):
                 outfile.write(f"# PrimerPair Option: {i}\n")
@@ -240,43 +234,6 @@ def replace(
     )
 
     logger.info(f"Added following primerpair to scheme. \n{valid_pp[0].to_bed()}")
-    # Write primer bed file
-    with open(output / "primer.bed", "w") as outfile:
-        primer_bed_str = multiplex.to_bed()
-        outfile.write(primer_bed_str)
-
-    # Write amplicon bed file
-    with open(output / "amplicon.bed", "w") as outfile:
-        amp_bed_str = multiplex.to_amplicons(trim_primers=False)
-        outfile.write(amp_bed_str)
-    with open(output / "primertrim.amplicon.bed", "w") as outfile:
-        outfile.write(multiplex.to_amplicons(trim_primers=True))
-
-    # Writing plot data
-    plot_data = generate_all_plotdata(
-        list(msa_dict.values()),
-        output / "work",
-        last_pp_added=multiplex._last_pp_added,
+    write_outputs(
+        multiplex, output, cfg_dict, logger, offline_plots=offline_plots, pm=pm
     )
-
-    # Write the plot
-    with open(output / "plot.html", "w") as outfile:
-        outfile.write(
-            generate_all_plots_html(plot_data, output, offline_plots=offline_plots)
-        )
-    with open(output / "primer.html", "w") as outfile:
-        for i, msa_obj in enumerate(msa_dict.values()):
-            try:
-                outfile.write(
-                    primer_mismatch_heatmap(
-                        array=msa_obj.array,
-                        seqdict=msa_obj._seq_dict,
-                        bedfile=output / "primer.bed",
-                        offline_plots=True if offline_plots and i == 0 else False,
-                        mapping=config.mapping,
-                    )
-                )
-            except UsageError:
-                logger.warning(
-                    f"No Primers found for {msa_obj._chrom_name}. Skipping Plot!"
-                )
