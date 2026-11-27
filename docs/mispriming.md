@@ -9,7 +9,7 @@ The mispriming check stops these products. When primalscheme3 tries to add a pri
 - **with the pool**: one of the pair's binding sites and a site of a primer already in the pool, or
 - **alone**: two of the pair's own binding sites, other than its intended amplicon.
 
-It runs by default in `scheme-create` and `panel-create`. `--no-use-matchdb` turns it off.
+It runs by default in `scheme-create`, `panel-create` and `replace-primerpair`. `--no-use-matchdb` turns it off.
 
 ## Finding binding sites
 
@@ -98,3 +98,22 @@ The run log shows how many primer pair checks passed or failed at each stage, an
 - **Mispriming products by reference**: for each MSA or background, how many products were formed by a pair **alone** or **with the pool**.
 
 The same counts go into `config.json` under `pair_checks`. Background paths go under `background_genomes`, and each file's md5 under `background_data`.
+
+## Screening an existing bedfile (`primalscheme3 mispriming`)
+
+Use `primalscheme3 mispriming` to check an existing `primer.bed` against one or more FASTA files without designing or modifying a scheme:
+
+```bash
+primalscheme3 mispriming primer.bed \
+    --background host.fasta.gz \
+    --background ref.fasta \
+    [--all-hits] [--output out.tsv]
+```
+
+### Coordinate system & MSA behaviour
+
+Unlike `scheme-create`, `panel-create`, and `replace-primerpair` (which map an alignment into a single shared coordinate frame), `primalscheme3 mispriming` does **not** distinguish an aligned MSA from a regular multi-FASTA. Every `--background` record is read with `-` gaps stripped as its own independent contig:
+
+- **Coordinates:** `pos` (in `--all-hits`) and `forward_pos` / `reverse_pos` (in products) are the **0-based ungapped coordinate of each primer's 3′ end base** within that contig's sequence—never MSA file column indices.
+- **Intended amplicons (`on_target`):** A hit is marked `on_target=True` only when `(contig, pos, strand)` equals the bedfile's expected `(chrom, expected_3p_pos, strand)`. Only intended amplicons formed by two `on_target=True` hits in the same amplicon are suppressed.
+- **Passing an MSA via `--background`:** If a `--background` FASTA is an MSA containing the bedfile's reference plus other genomes, only the record whose sequence ID matches the bedfile `chrom` (and matches the bedfile's ungapped coordinates) has its intended amplicons suppressed. Every other genome in the MSA has a different contig ID (`on_target=False`), so its normal intended amplicons will be reported as products.

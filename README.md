@@ -36,18 +36,19 @@ $ primalscheme3 [OPTIONS] COMMAND [ARGS]...
 
 **Commands**:
 
-* `scheme-create`: Creates a tiling overlap scheme for each...
-* `replace-primerpair`: Replaces a primerpair in a bedfile
-* `panel-create`: Creates a primer panel
-* `interactions`: Shows all the primer-primer interactions...
-* `repair-mode`: Repairs a primer scheme via adding more...
-* `visualise-primer-mismatches`: Visualise mismatches between primers and...
-* `visualise-primer-dct`: Visualise primer mismatch penalty (DCT)...
-* `visualise-bedfile`: Visualise the bedfile
+* `scheme-create`: Design a tiling amplicon primer scheme across one or more MSAs
+* `replace-primerpair`: Find or substitute a replacement primer pair for one amplicon
+* `panel-create`: Design a targeted or sparse multiplex primer panel across MSAs
+* `interactions`: Report thermodynamic primer-dimer interactions within each pool
+* `mispriming`: Screen a bedfile for off-target binding and products in background FASTAs
+* `repair-mode`: Add variant primers at existing sites to cover new mutations in an MSA
+* `visualise-primer-mismatches`: Plot a per-genome primer mismatch heatmap for a bedfile and MSA
+* `visualise-primer-dct`: Plot predicted primer mismatch ΔCt penalties for a bedfile and MSA
+* `visualise-bedfile`: Plot amplicon layout and primer positions along a reference genome
 
 ## `primalscheme3 scheme-create`
 
-Creates a tiling overlap scheme for each MSA file
+Designs a whole-genome tiling overlap primer scheme across one or more input MSAs, pooling amplicons to avoid primer-dimers and off-target mispriming, and writes BED files, reference FASTA, config, and QC plots.
 
 **Usage**:
 
@@ -86,7 +87,7 @@ $ primalscheme3 scheme-create [OPTIONS]
 
 ## `primalscheme3 replace-primerpair`
 
-Replaces a primerpair in a bedfile
+Designs replacement primer pairs for a single amplicon in an existing primer.bed against its MSA while checking pool dimers and mispriming. Use --mode listall to write candidate options to primer.bed, or --mode addbest to substitute the top-ranked replacement and regenerate all scheme outputs.
 
 **Usage**:
 
@@ -113,7 +114,7 @@ $ primalscheme3 replace-primerpair [OPTIONS] PRIMERNAME PRIMERBED MSA
 
 ## `primalscheme3 panel-create`
 
-Creates a primer panel
+Designs a non-tiling multiplex primer panel across one or more MSAs. Supports targeting user-supplied regions (--mode region-only), maximising coverage of high-entropy regions (--mode entropy), or spacing amplicons evenly across each genome (--mode equal).
 
 **Usage**:
 
@@ -152,7 +153,7 @@ $ primalscheme3 panel-create [OPTIONS]
 
 ## `primalscheme3 interactions`
 
-Shows all the primer-primer interactions within a bedfile
+Screens all primers in a primer.bed for intra-pool primer-dimer interactions below --threshold (dG) and prints interacting primer pairs.
 
 **Usage**:
 
@@ -169,9 +170,33 @@ $ primalscheme3 interactions [OPTIONS] BEDFILE
 * `--threshold FLOAT`: Only show interactions more severe (Lower score) than this value  [default: -26.0]
 * `--help`: Show this message and exit.
 
+## `primalscheme3 mispriming`
+
+Searches background FASTAs for where a bedfile's primers bind, and the products primers in each pool would amplify. Every FASTA record is scanned ungapped as an independent contig (0-based 3' end coordinates); intended amplicons are only suppressed where contig ID and ungapped position match the bedfile (non-reference genomes in an MSA are reported as products).
+
+**Usage**:
+
+```console
+$ primalscheme3 mispriming [OPTIONS] BEDFILE
+```
+
+**Arguments**:
+
+* `BEDFILE`: Path to the bedfile  [required]
+
+**Options**:
+
+* `--background FILE`: FASTAs (plain or gzipped) to search. Each record is searched independently in its own ungapped 0-based coordinates ('-' gaps stripped). Only records whose sequence ID matches the bedfile chrom at the expected ungapped position are marked on_target; non-reference records in an MSA are treated as separate contigs so their intended amplicons are reported as products  [required]
+* `--all-hits`: Report every binding site (0-based ungapped 3' end coordinate per contig), rather than the products
+* `--kmer-size INTEGER RANGE`: Length of the primers' 3' end that must match  [1&lt;=x&lt;=32; default: 19]
+* `--fuzzy / --no-fuzzy`: Allow one mismatch in the 3' end kmer  [default: fuzzy]
+* `--product-size INTEGER RANGE`: Report products shorter than this. Defaults to twice the longest amplicon in the bedfile  [x&gt;=1]
+* `--output FILE`: Write the TSV here, rather than stdout
+* `--help`: Show this message and exit.
+
 ## `primalscheme3 repair-mode`
 
-Repairs a primer scheme via adding more primers to account for new mutations
+Checks existing primer sites against a new MSA containing the original reference and variant genomes, adds valid pool-compatible primers for uncovered mutations (with a new repair UUID while keeping existing primer names unchanged), and writes an updated primer.bed, primer.html, and config.json.
 
 **Usage**:
 
@@ -192,7 +217,7 @@ $ primalscheme3 repair-mode [OPTIONS]
 
 ## `primalscheme3 visualise-primer-mismatches`
 
-Visualise mismatches between primers and the input genomes
+Generates an interactive HTML heatmap of minimum base mismatches between each primer cloud in a primer.bed and every genome in an MSA (grouping mixed-UUID and hemi-nested alternates per site).
 
 **Usage**:
 
@@ -214,7 +239,7 @@ $ primalscheme3 visualise-primer-mismatches [OPTIONS] MSA BEDFILE
 
 ## `primalscheme3 visualise-primer-dct`
 
-Visualise primer mismatch penalty (DCT) between primers and the input genomes
+Generates an interactive HTML heatmap of predicted PCR ΔCt penalties between each primer cloud in a primer.bed and every genome in an MSA using a primer scorer model.
 
 **Usage**:
 
@@ -237,7 +262,7 @@ $ primalscheme3 visualise-primer-dct [OPTIONS] MSA BEDFILE
 
 ## `primalscheme3 visualise-bedfile`
 
-Visualise the bedfile
+Generates an interactive HTML plot of amplicon spans, pools, and primer positions from a primer.bed against a reference genome FASTA.
 
 **Usage**:
 

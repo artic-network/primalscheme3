@@ -6,7 +6,9 @@ The move to primalschemers 0.3: thermodynamics, the digest's checks and the misp
 
 ### Added
 - **Background genomes for mispriming.** `--background PATH` (`scheme-create`, `panel-create`; repeatable) screens primers against other genomes, such as the host, as well as the MSAs. FASTAs can be plain or gzipped and any size. A pair is rejected only if it would amplify a product (a `+` and a `-` site within `mismatch_product_size`) with itself or its pool. The paths go in `config.json` as `background_genomes`, with each file's md5 under `background_data`.
-- **Primer pair check report.** Scheme and panel runs log how many primer pair checks passed or failed on overlap, interaction or mispriming, and which reference each mispriming product was on (formed by the pair alone, or with its pool). The counts go in `config.json` under `pair_checks`.
+- **`mispriming` command.** `primalscheme3 mispriming BEDFILE --background FASTA` (repeatable) searches each bedfile primer's 3′ terminal kmer (`--kmer-size`, `--fuzzy/--no-fuzzy`) against `--background` FASTAs and writes a TSV to stdout or `--output`. Each FASTA record is scanned independently with `-` gaps stripped (reporting 0-based ungapped 3′-end coordinates per contig); by default it lists products shorter than `--product-size` (default: twice the bedfile's longest amplicon), suppressing only intended amplicons where `(contig, pos, strand)` matches the bedfile (`on_target=True`, so non-reference records in an MSA are reported as products). `--all-hits` lists every binding site.
+- **Primer pair check report.** Scheme, panel, and `replace-primerpair` runs log how many primer pair checks passed or failed on overlap, interaction or mispriming, and which reference each mispriming product was on (formed by the pair alone, or with its pool). The counts go in `config.json` under `pair_checks`.
+- **`replace-primerpair` checks mispriming.** It builds the mismatch database from the MSA and the config's `background_genomes` when `use_matchdb` is set (it previously used an empty one, so the check never fired). The counts go in `config.json` under `pair_checks`, with `background_data` as in scheme runs.
 
 ### Changed
 - **primer3-py is no longer used.** Every thermodynamic calculation comes from primalschemers 0.3 (≥0.3.2, <0.4): thal for hairpins and dimers (identical to primer3 2.3.0), and the same nearest-neighbour model for primer Tm and annealing, so the Python checks and the Rust digest agree.
@@ -26,8 +28,13 @@ The move to primalschemers 0.3: thermodynamics, the digest's checks and the misp
 - **Python 3.14 is supported** (`requires-python >=3.11,<3.15`) and tested in CI. Now possible with primer3-py removed.
 - **joblib ≥ 1.6 is required.** Earlier versions emit thousands of NumPy 2.5 deprecation warnings when loading the primer scorer model (on Python 3.14, which uses NumPy 2.5), and a future NumPy could stop them loading it.
 - **Typer 0.27 is required** (`>=0.27.3,<0.28`). Typer no longer depends on Click, so neither does primalscheme3: user errors are raised as primalscheme3's own `UsageError` (`core/errors.py`), shown as `Error: …` as before.
+- **One output writer.** `scheme-create`, `panel-create` and `replace-primerpair --mode addbest` all write their outputs through `core/outputs.py`. As a result, `replace-primerpair --mode addbest` now also writes `reference.fasta`, the md5s in `config.json`, `work/qc.json` and `work/primer_thermo.html`, and `panel-create` now writes `work/qc.json`. `--mode listall` still writes only the options `primer.bed` and `config.json`.
 
 ### Fixed
+- Loading a config truncated non-integer values of `primer_hairpin_th_max` and `primer_annealing_tempc` to integers (49.5 became 49). They are kept as given.
+- An unaligned MSA raised a bare `ValueError` from the digester before the MSA checks ran. The MSA is now parsed first, so it raises `MSAFileInvalidLength`.
+- The output-writing progress overshot its total (`ProgressTracker.manual_update(update=True)` counted each step twice), and a `ProgressManager` subclass that does not call `super().__init__()` no longer fails if `signal()` runs before the first sub-progress.
+- `primer.bed.md5` in `config.json` was the md5 of the bed's characters joined by newlines, not of the file. It now matches the file, so the value differs from earlier versions.
 - The mispriming check never fired: `mismatch_product_size` defaulted to 0 (since 3.1.0), and no distance is between 0 and 0. It now defaults to `amplicon_size_max`.
 - Reverse primers were checked on their 5′ end, not their 3′ end.
 - Off-target hits in other MSAs were dropped when a pair joined a pool, and a primer's own site wasn't recognised across gaps.
@@ -35,11 +42,13 @@ The move to primalschemers 0.3: thermodynamics, the digest's checks and the misp
 - A pair's own off-target sites weren't checked against each other, and the first pair in an empty pool wasn't checked at all.
 - Primers no longer exceed `primer_size_max`: primalschemers 0.3.1 fixes the digest returning primers one base over it.
 - `repair-mode` now adds the valid new primers to `primer.bed` (they were reported but never written), preserves existing primer names (UUID prefixes, suffixes, and attributes), BED headers, and non-target chromosomes verbatim, and appends newly added primers with the repair MSA's `msa_uuid` prefix and the next unused numeric suffix while updating `config.json` with the new MSA's `msa_data` entry.
-- `repair-mode`: forward primers ending right before a reference MSA gap now use `fix_end_on_gap` so inserted bases aren't appended; a critical warning is logged when primers found at a site are unrelated to the existing cloud (flagging potential reference/index shifts such as leading `N` padding); pool dimer checks include primers from all chromosomes in the bedfile; empty or missing `msa_data` in `config.json` no longer crashes.
+- `repair-mode`: forward primers ending right before a reference MSA gap now use `fix_end_on_gap` so inserted bases aren't appended; a critical warning is logged when primers found at a site are unrelated to the existing cloud (flagging potential reference/index shifts such as leading `N` padding); pool dimer checks include primers from all chromosomes in the bedfile; empty or missing `msa_data` in `config.json` no longer crashes; chrom/bedfile validation raises `UsageError` instead of calling `exit()`.
+- `read_in_extra_primers`: pool count overflow raises `UsageError` instead of calling `sys.exit(1)`.
 - `primer_mismatch_heatmap` and `primer_dct_heatmap`: evaluate each distinct 3′ anchor coordinate per primer site so mixed-UUID and hemi-nested primer clouds combine deterministically into a single heatmap column.
 - `work/file.log` is written by every run, not only the first in a Python process.
 - `python -m primalscheme3` failed with an `ImportError` (since the move to Typer).
 - `replace-primerpair`: a bedfile whose chroms don't match the MSA now fails with an error (exit code 2); it logged and exited 0. `--mode listall` returns instead of calling `exit()`.
+- `replace-primerpair`: the left search window used the old amplicon's reverse primer instead of the `amplicon_size_max * 2` window and could `KeyError` near the 3′ end of the reference; `--mask-old-sites` built the reverse-primer mask from the forward-primer positions; removing the old amplicon also cleared coverage its neighbours shared (`recalculate_coverage()`), and candidate sorting now prioritises uncovered bases gained.
 - `uv sync` on Python 3.14 no longer builds `isal` from source (which needs `nasm`): dnaio, isal, zlib-ng, markupsafe and pyyaml are locked to versions with 3.14 wheels.
 
 ### Removed
