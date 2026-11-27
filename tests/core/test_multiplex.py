@@ -26,6 +26,33 @@ class TestMultiplex(unittest.TestCase):
     # Create an MSA object
     msa = MSA("test", inputfile_path, 0, None, config)
 
+    def test_optional_checks_reported_only_when_counted(self):
+        multiplex = Multiplex(
+            config=self.config, matchDB=self.matchdb, msa_dict={0: self.msa}
+        )
+        self.assertNotIn("NO_REGION_COVERAGE", multiplex.check_summary())
+        self.assertNotIn("NO_NEIGHBOUR_OVERLAP", multiplex.check_summary())
+        self.assertEqual(multiplex.check_summary()["MISPRIMING"], 0)
+
+        multiplex.check_counts[PrimerPairCheck.NO_NEIGHBOUR_OVERLAP] += 3
+        self.assertEqual(multiplex.check_summary()["NO_NEIGHBOUR_OVERLAP"], 3)
+        self.assertNotIn("NO_REGION_COVERAGE", multiplex.check_summary())
+
+    def test_primer_counts(self):
+        multiplex = Multiplex(
+            config=self.config, matchDB=self.matchdb, msa_dict={0: self.msa}
+        )
+        self.assertEqual(
+            multiplex.primer_counts(), {"total": 0, "per_pool": {"1": 0, "2": 0}}
+        )
+        pp1 = PrimerPair(FKmer([b"A" * 20, b"C" * 20], 100), RKmer([b"T" * 20], 500), 0)
+        pp2 = PrimerPair(FKmer([b"G" * 20], 450), RKmer([b"A" * 20, b"G" * 20], 850), 0)
+        multiplex.add_primer_pair_to_pool(pp1, 0, 0)
+        multiplex.add_primer_pair_to_pool(pp2, 1, 0)
+        self.assertEqual(
+            multiplex.primer_counts(), {"total": 6, "per_pool": {"1": 3, "2": 3}}
+        )
+
     def test_next_pool_2_pool(self):
         """
         Test if calling the next_pool method returns the correct pool

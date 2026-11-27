@@ -14,6 +14,7 @@ from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.mismatches import MatchDB, background_checksums
 from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.regions import Region, RegionParser, read_region_bedfile
 
 # Module imports
 from primalscheme3.panel.panel_classes import (
@@ -21,8 +22,6 @@ from primalscheme3.panel.panel_classes import (
     PanelMSA,
     PanelReturn,
     PanelRunModes,
-    Region,
-    RegionParser,
 )
 
 
@@ -31,22 +30,6 @@ def mean_gc_diff(seqs: list[str] | set[str], target_gc=0.5) -> float:
     for seq in seqs:
         gc_diff.append(abs(target_gc - ((seq.count("G") + seq.count("C")) / len(seq))))
     return sum(gc_diff) / len(seqs)
-
-
-def read_region_bedfile(path) -> list[list[str]]:
-    """
-    Bedfiles need to be in the format:
-    chrom start end name score
-    """
-    ## If bedfile given, parse it:
-    bed_lines = []
-    with open(path) as bedfile:
-        for line in bedfile.readlines():
-            line = line.strip()
-            if not line or line.startswith("#"):  # Skip empty lines and header lines
-                continue
-            bed_lines.append(line.split("\t"))
-    return bed_lines
 
 
 def panelcreate(

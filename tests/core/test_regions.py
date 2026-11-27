@@ -1,7 +1,16 @@
 import unittest
 
-from primalscheme3.core.errors import CustomErrors
-from primalscheme3.panel.panel_classes import Region, RegionParser
+import numpy as np
+from primalschemers import FKmer, RKmer  # type: ignore
+
+from primalscheme3.core.classes import PrimerPair
+from primalscheme3.core.errors import BEDFileInvalid
+from primalscheme3.core.regions import (
+    Region,
+    RegionParser,
+    covered_region_names,
+    uncovered_region_positions,
+)
 
 
 class TestRegion(unittest.TestCase):
@@ -72,12 +81,12 @@ class TestRegionParser(unittest.TestCase):
 
     def test_from_list_invalid(self):
         bed_list = ["chr1", "100", "region1", "0"]
-        with self.assertRaises(CustomErrors):
+        with self.assertRaises(BEDFileInvalid):
             RegionParser.from_list(bed_list)
 
     def test_from_list_invalid_integers(self):
         bed_list = ["chr1", "start", "200", "region1", "0"]
-        with self.assertRaises(CustomErrors):
+        with self.assertRaises(BEDFileInvalid):
             RegionParser.from_list(bed_list)
 
     def test_from_str(self):
@@ -113,8 +122,58 @@ class TestRegionParser(unittest.TestCase):
 
     def test_from_str_invalid(self):
         bed_str = "chr1\t100\tregion1\t0"
-        with self.assertRaises(CustomErrors):
+        with self.assertRaises(BEDFileInvalid):
             RegionParser.from_str(bed_str)
+
+
+class TestUncoveredRegionPositions(unittest.TestCase):
+    def test_only_uncovered_positions_in_span(self):
+        coverage = np.zeros(100, dtype=bool)
+        coverage[40:50] = True
+        regions = [Region("chrom", 30, 60, "r", 1), Region("chrom", 90, 95, "r2", 1)]
+        self.assertEqual(
+            uncovered_region_positions(regions, coverage, 35, 55),
+            [*range(35, 40), *range(50, 55)],
+        )
+
+
+def make_pp(fend: int, rstart: int, chrom: str = "chrom") -> PrimerPair:
+    pp = PrimerPair(FKmer([b"A" * 20], fend), RKmer([b"T" * 20], rstart), 0)
+    pp.chrom_name = chrom
+    return pp
+
+
+class TestCoveredRegionNames(unittest.TestCase):
+    def test_overlaps(self):
+        regions = [
+            Region("chrom", 0, 100, "touch_left", 1),
+            Region("chrom", 150, 160, "inside", 1),
+            Region("chrom", 190, 300, "partial", 1),
+            Region("chrom", 300, 400, "touch_right", 1),
+            Region("other", 150, 160, "other_chrom", 1),
+            Region("chrom", 155, 158, "inside", 1),
+        ]
+        self.assertEqual(
+            covered_region_names(make_pp(100, 300), regions), ["inside", "partial"]
+        )
+
+    def test_no_overlap(self):
+        regions = [Region("chrom", 500, 600, "far", 1)]
+        self.assertEqual(covered_region_names(make_pp(100, 300), regions), [])
+
+    def test_circular(self):
+        regions = [
+            Region("chrom", 10, 20, "start", 1),
+            Region("chrom", 950, 990, "end", 1),
+            Region("chrom", 300, 400, "middle", 1),
+        ]
+        self.assertEqual(
+            covered_region_names(make_pp(900, 50), regions), ["start", "end"]
+        )
+
+    def test_name_sanitised(self):
+        regions = [Region("chrom", 150, 160, "a,b;c=d", 1)]
+        self.assertEqual(covered_region_names(make_pp(100, 300), regions), ["a_b_c_d"])
 
 
 if __name__ == "__main__":

@@ -17,6 +17,7 @@ from primalscheme3.core.classes import PrimerPair
 from primalscheme3.core.config import Config
 from primalscheme3.core.mismatches import MatchDB
 from primalscheme3.core.msa import MSA
+from primalscheme3.core.regions import Region, add_covered_region_attributes
 
 
 class PrimerPairCheck(Enum):
@@ -29,15 +30,24 @@ class PrimerPairCheck(Enum):
     MISPRIMING = 3
     OK = 4
     CIRCULAR = 5
+    NO_REGION_COVERAGE = 6
+    NO_NEIGHBOUR_OVERLAP = 7
 
 
 # The outcomes a primer pair check can have, in the order they are checked
 CHECK_OUTCOMES = (
+    PrimerPairCheck.NO_REGION_COVERAGE,
+    PrimerPairCheck.NO_NEIGHBOUR_OVERLAP,
     PrimerPairCheck.OVERLAP,
     PrimerPairCheck.INTERACTING,
     PrimerPairCheck.MISPRIMING,
     PrimerPairCheck.OK,
 )
+# Checks only some runs make (e.g. replace), reported only when they fail a pair
+OPTIONAL_CHECKS = {
+    PrimerPairCheck.NO_REGION_COVERAGE,
+    PrimerPairCheck.NO_NEIGHBOUR_OVERLAP,
+}
 
 
 class Multiplex:
@@ -228,6 +238,13 @@ class Multiplex:
         # If all checks pass, return True
         return PrimerPairCheck.OK
 
+    def reported_checks(self) -> list[PrimerPairCheck]:
+        return [
+            check
+            for check in CHECK_OUTCOMES
+            if check not in OPTIONAL_CHECKS or self.check_counts[check]
+        ]
+
     def check_summary(self) -> dict:
         """
         Every primer pair check's outcome, and the references mispriming
@@ -239,7 +256,9 @@ class Multiplex:
             by = products.setdefault(names[ref_id], {"alone": 0, "with_pool": 0})
             by["alone" if alone else "with_pool"] += n
         return {
-            **{check.name: self.check_counts[check] for check in CHECK_OUTCOMES},
+            **{
+                check.name: self.check_counts[check] for check in self.reported_checks()
+            },
             "mispriming_references": products,
         }
 
@@ -258,15 +277,15 @@ class Multiplex:
             caption_justify="left",
             box=box.SIMPLE_HEAD,
         )
-        checks.add_column("Check")
+        checks.add_column("Check", no_wrap=True)
         checks.add_column("Pairs", justify="right")
         checks.add_column("%", justify="right")
         checks.add_column("", width=20)
-        for check in CHECK_OUTCOMES:
+        for check in self.reported_checks():
             n = self.check_counts[check]
             share = n / n_checks if n_checks else 0
             checks.add_row(
-                check.name.capitalize(),
+                check.name.replace("_", " ").capitalize(),
                 f"{n:,}",
                 f"{share:.0%}" if share >= 0.01 or n == 0 else "<1%",
                 Bar(
@@ -524,10 +543,24 @@ class Multiplex:
         all_pp.sort(key=lambda pp: (str(pp.msa_index), pp.amplicon_number))
         return all_pp
 
+    def primer_counts(self) -> dict:
+        """
+        Number of primers (oligos) in each 1-indexed pool and in total
+        """
+        per_pool = {
+            str(pool_idx + 1): sum(len(pp.all_seqs()) for pp in pool)
+            for pool_idx, pool in enumerate(self._pools)
+        }
+        return {
+            "total": sum(per_pool.values()),
+            "per_pool": per_pool,
+        }
+
     # Output methods
     def to_bed(
         self,
         headers: list[str] | None = None,
+        regions: list[Region] | None = None,
     ) -> str:
         """
         Returns the multiplex as a bed file
@@ -537,12 +570,16 @@ class Multiplex:
             headers = ["# artic-bed-version v3.0"]
 
         headers.append("# pc=PrimerCountInMSA")
+        if regions is not None:
+            headers.append("# cr=CoveredRegions")
 
         # bed file str
         bfs = create_bedfile_str(headers, self.all_primerpairs())
 
         # Parse the bedfile string into pbt.scheme for validation
         s = Scheme.from_str(bfs)
+        if regions is not None:
+            add_covered_region_attributes(s.bedlines, self.all_primerpairs(), regions)
         return s.to_str()
 
     def to_amplicons(

@@ -3,7 +3,8 @@ import unittest
 
 from primalscheme3.core.config import Config
 from primalscheme3.core.progress_tracker import ProgressManager
-from primalscheme3.panel.panel_classes import PanelMSA, does_overlap
+from primalscheme3.core.regions import does_overlap
+from primalscheme3.panel.panel_classes import PanelMSA
 
 
 class TestPanelMSA(unittest.TestCase):
