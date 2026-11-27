@@ -8,7 +8,7 @@ from typing import Annotated
 import typer
 
 # Module imports
-from primalscheme3.core.config import Config, MappingType
+from primalscheme3.core.config import DEFAULTS, Config, MappingType, config_options
 from primalscheme3.core.downsample import downsample_scheme
 from primalscheme3.core.msa import parse_msa
 from primalscheme3.core.primer_visual import (
@@ -107,7 +107,7 @@ def scheme_create(
             min=100,
             max=2000,
         ),
-    ] = Config.amplicon_size,
+    ] = DEFAULTS.amplicon_size,
     bedfile: Annotated[
         pathlib.Path | None,
         typer.Option(
@@ -120,46 +120,48 @@ def scheme_create(
     min_overlap: Annotated[
         int,
         typer.Option(help="min amount of overlap between primers", min=0),
-    ] = Config.min_overlap,
+    ] = DEFAULTS.min_overlap,
     n_pools: Annotated[
         int, typer.Option(help="Number of pools to use", min=1)
-    ] = Config.n_pools,
+    ] = DEFAULTS.n_pools,
     dimer_score: Annotated[
         float,
         typer.Option(
             help="Threshold for dimer interaction",
         ),
-    ] = Config.dimer_score,
+    ] = DEFAULTS.dimer_score,
     min_base_freq: Annotated[
         float,
         typer.Option(help="Min freq to be included,[0<=x<=1]", min=0.0, max=1.0),
-    ] = Config.min_base_freq,
+    ] = DEFAULTS.min_base_freq,
     mapping: Annotated[
         MappingType,
         typer.Option(
             help="How should the primers in the bedfile be mapped",
         ),
-    ] = Config.mapping.value,  # type: ignore
+    ] = DEFAULTS.mapping.value,  # type: ignore
     circular: Annotated[
         bool, typer.Option(help="Should a circular amplicon be added")
-    ] = Config.circular,
+    ] = DEFAULTS.circular,
     backtrack: Annotated[
         bool, typer.Option(help="Should the algorithm backtrack")
-    ] = Config.backtrack,
+    ] = DEFAULTS.backtrack,
     ignore_n: Annotated[
         bool,
         typer.Option(help="Should N in the input genomes be ignored"),
-    ] = Config.ignore_n,
+    ] = DEFAULTS.ignore_n,
     force: Annotated[
         bool, typer.Option(help="Override the output directory")
-    ] = Config.force,
+    ] = DEFAULTS.force,
     input_bedfile: Annotated[
         pathlib.Path | None,
         typer.Option(
             help="Path to a primer.bedfile containing the pre-calculated primers"
         ),
-    ] = Config.input_bedfile,
-    high_gc: Annotated[bool, typer.Option(help="Use high GC primers")] = Config.high_gc,
+    ] = DEFAULTS.input_bedfile,
+    high_gc: Annotated[
+        bool, typer.Option(help="Use high GC primers")
+    ] = DEFAULTS.high_gc,
     offline_plots: Annotated[
         bool,
         typer.Option(
@@ -172,7 +174,7 @@ def scheme_create(
         typer.Option(
             help="Create and use a mispriming database",
         ),
-    ] = Config.use_matchdb,
+    ] = DEFAULTS.use_matchdb,
     background_genomes: Annotated[
         list[pathlib.Path] | None,
         typer.Option(
@@ -186,21 +188,21 @@ def scheme_create(
     ncores: Annotated[
         int,
         typer.Option(help="Number of CPU cores to use during digestion", min=1),
-    ] = Config.ncores,
+    ] = DEFAULTS.ncores,
     use_annealing: Annotated[
         bool,
         typer.Option(
             "--use-annealing/--use-tm",
             help="Using annealing proportion rather than Tm to calculate primers",
         ),
-    ] = Config.use_annealing,
+    ] = DEFAULTS.use_annealing,
     # Downsample params
     downsample: Annotated[
         bool,
         typer.Option(
             help="EXPERIMENTAL: Reduce number of primers in a cloud, keeping those needed to cover the genomes within --downsample-max-dct (predicted ΔCt)",
         ),
-    ] = Config.downsample,
+    ] = DEFAULTS.downsample,
     downsample_target: Annotated[
         float,
         typer.Option(
@@ -208,14 +210,14 @@ def scheme_create(
             min=0.0,
             max=1.0,
         ),
-    ] = Config.downsample_target,
+    ] = DEFAULTS.downsample_target,
     downsample_max_dct: Annotated[
         float,
         typer.Option(
             help="EXPERIMENTAL: Lowest predicted ΔCt at which a primer still covers a genome (if using downsampling)",
             max=0.0,
         ),
-    ] = Config.downsample_max_dct,
+    ] = DEFAULTS.downsample_max_dct,
     downsample_always_add_prop: Annotated[
         float,
         typer.Option(
@@ -223,13 +225,13 @@ def scheme_create(
             min=0.0,
             max=1.0,
         ),
-    ] = Config.downsample_always_add_prop,
+    ] = DEFAULTS.downsample_always_add_prop,
     primer_scorer_model: Annotated[
         str,
         typer.Option(
             help="EXPERIMENTAL: Primer scorer model for downsampling: a bundled model id, or the path to a model's .json manifest",
         ),
-    ] = Config.primer_scorer_model,
+    ] = DEFAULTS.primer_scorer_model,
 ):
     """
     Designs a whole-genome tiling overlap primer scheme across one or more
@@ -237,7 +239,7 @@ def scheme_create(
     mispriming, and writes BED files, reference FASTA, config, and QC plots.
     """
     # Update the config with CLI params
-    config = Config(**locals())
+    config = Config(**config_options(locals()))
 
     # Check the output directory
     check_output_dir(output, force)
@@ -317,7 +319,7 @@ def replace_primerpair(
     ] = ReplaceRunModes.ListAll.value,  # type: ignore
     force: Annotated[
         bool, typer.Option(help="Override the output directory")
-    ] = Config.force,
+    ] = DEFAULTS.force,
     mask_old_sites: Annotated[
         bool,
         typer.Option(
@@ -335,10 +337,8 @@ def replace_primerpair(
     # Read in the config file
     with open(config_path) as file:
         _cfg: dict = json.load(file)
-    config = Config(**_cfg)
-
-    # Update the config with CLI params
-    config.assign_kwargs(**locals())
+    # CLI params take priority over the config file
+    config = Config(**{**config_options(_cfg), **config_options(locals())})
 
     # Check the output directory
     check_output_dir(output, force)
@@ -405,23 +405,23 @@ def panel_create(
     ] = PanelRunModes.REGION_ONLY.value,  # type: ignore
     amplicon_size: Annotated[
         int, typer.Option(help="The size of an amplicon")
-    ] = Config.amplicon_size,
+    ] = DEFAULTS.amplicon_size,
     n_pools: Annotated[
         int, typer.Option(help="Number of pools to use", min=1)
-    ] = Config.n_pools,
+    ] = DEFAULTS.n_pools,
     dimer_score: Annotated[
         float, typer.Option(help="Threshold for dimer interaction")
-    ] = Config.dimer_score,
+    ] = DEFAULTS.dimer_score,
     min_base_freq: Annotated[
         float,
         typer.Option(help="Min freq to be included,[0<=x<=1]", min=0.0, max=1.0),
-    ] = Config.min_base_freq,
+    ] = DEFAULTS.min_base_freq,
     mapping: Annotated[
         MappingType,
         typer.Option(
             help="How should the primers in the bedfile be mapped",
         ),
-    ] = Config.mapping.value,  # type: ignore
+    ] = DEFAULTS.mapping.value,  # type: ignore
     max_amplicons: Annotated[
         int | None, typer.Option(help="Max number of amplicons to create", min=1)
     ] = None,
@@ -433,7 +433,9 @@ def panel_create(
         typer.Option(help="Max number of amplicons for each region", min=1),
     ] = None,
     force: Annotated[bool, typer.Option(help="Override the output directory")] = False,
-    high_gc: Annotated[bool, typer.Option(help="Use high GC primers")] = Config.high_gc,
+    high_gc: Annotated[
+        bool, typer.Option(help="Use high GC primers")
+    ] = DEFAULTS.high_gc,
     offline_plots: Annotated[
         bool,
         typer.Option(
@@ -446,7 +448,7 @@ def panel_create(
         typer.Option(
             help="Create and use a mispriming database",
         ),
-    ] = Config.use_matchdb,
+    ] = DEFAULTS.use_matchdb,
     background_genomes: Annotated[
         list[pathlib.Path] | None,
         typer.Option(
@@ -460,21 +462,21 @@ def panel_create(
     ncores: Annotated[
         int,
         typer.Option(help="Number of CPU cores to use during digestion", min=1),
-    ] = Config.ncores,
+    ] = DEFAULTS.ncores,
     use_annealing: Annotated[
         bool,
         typer.Option(
             "--use-annealing/--use-tm",
             help="Using annealing proportion rather than Tm to calculate primers",
         ),
-    ] = Config.use_annealing,
+    ] = DEFAULTS.use_annealing,
     # Downsample params
     downsample: Annotated[
         bool,
         typer.Option(
             help="EXPERIMENTAL: Reduce number of primers in a cloud, keeping those needed to cover the genomes within --downsample-max-dct (predicted ΔCt)",
         ),
-    ] = Config.downsample,
+    ] = DEFAULTS.downsample,
     downsample_target: Annotated[
         float,
         typer.Option(
@@ -482,14 +484,14 @@ def panel_create(
             min=0.0,
             max=1.0,
         ),
-    ] = Config.downsample_target,
+    ] = DEFAULTS.downsample_target,
     downsample_max_dct: Annotated[
         float,
         typer.Option(
             help="EXPERIMENTAL: Lowest predicted ΔCt at which a primer still covers a genome (if using downsampling)",
             max=0.0,
         ),
-    ] = Config.downsample_max_dct,
+    ] = DEFAULTS.downsample_max_dct,
     downsample_always_add_prop: Annotated[
         float,
         typer.Option(
@@ -497,13 +499,13 @@ def panel_create(
             min=0.0,
             max=1.0,
         ),
-    ] = Config.downsample_always_add_prop,
+    ] = DEFAULTS.downsample_always_add_prop,
     primer_scorer_model: Annotated[
         str,
         typer.Option(
             help="EXPERIMENTAL: Primer scorer model for downsampling: a bundled model id, or the path to a model's .json manifest",
         ),
-    ] = Config.primer_scorer_model,
+    ] = DEFAULTS.primer_scorer_model,
 ):
     """
     Designs a non-tiling multiplex primer panel across one or more MSAs.
@@ -512,7 +514,7 @@ def panel_create(
     evenly across each genome (--mode equal).
     """
     # Update the config with CLI params
-    config = Config(**locals())
+    config = Config(**config_options(locals()))
 
     # Check the output directory
     check_output_dir(output, force)
@@ -602,10 +604,10 @@ def mispriming(
         typer.Option(
             help="Length of the primers' 3' end that must match", min=1, max=32
         ),
-    ] = Config._primer_size_default_min,
+    ] = DEFAULTS.primer_size_min,
     fuzzy: Annotated[
         bool, typer.Option(help="Allow one mismatch in the 3' end kmer")
-    ] = Config.mismatch_fuzzy,
+    ] = DEFAULTS.mismatch_fuzzy,
     product_size: Annotated[
         int | None,
         typer.Option(
@@ -803,7 +805,7 @@ def visualise_primer_dct(
         typer.Option(
             help="Primer scorer model: a bundled model id, or the path to a model's .json manifest",
         ),
-    ] = Config.primer_scorer_model,
+    ] = DEFAULTS.primer_scorer_model,
     output: Annotated[
         pathlib.Path,
         typer.Option(help="Output location of the plot", dir_okay=False, writable=True),
@@ -920,17 +922,17 @@ def downsample_existing_scheme(
     downsample_target: Annotated[
         float,
         typer.Option(min=0, max=1),
-    ] = Config.downsample_target,
+    ] = DEFAULTS.downsample_target,
     downsample_max_dct: Annotated[
         float,
         typer.Option(help="Lowest ΔCt at which a primer still covers a variant"),
-    ] = Config.downsample_max_dct,
+    ] = DEFAULTS.downsample_max_dct,
     primer_scorer_model: Annotated[
         str,
         typer.Option(
             help="Primer scorer model: a bundled model id, or the path to a model's .json manifest",
         ),
-    ] = Config.primer_scorer_model,
+    ] = DEFAULTS.primer_scorer_model,
     visualise: Annotated[
         bool,
         typer.Option(help="Will print graph visualisations of downsampling"),
@@ -938,7 +940,7 @@ def downsample_existing_scheme(
 ):
     """Reduces primer cloud size in an existing primer.bed while keeping genome coverage within --downsample-max-dct using the primer scorer's ΔCt predictions, writing the downsampled BED to stdout."""
 
-    config = Config(**locals())
+    config = Config(**config_options(locals()))
     config.downsample = True
 
     print(downsample_scheme(bedfile, config, visualise).to_str(), end="")

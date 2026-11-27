@@ -17,6 +17,7 @@ dependencies = [
     "primalschemers>=0.3.2,<0.4",
     "numpy>=2.3.0",
     "primalbedtools>=1.0.0",
+    "pydantic>=2.12,<3",
     "scipy>=1.17.1",
     # Primer scorer model: pinned to the minor version it was saved with
     "scikit-learn>=1.8,<1.9",
