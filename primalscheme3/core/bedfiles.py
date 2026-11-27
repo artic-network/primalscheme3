@@ -1,12 +1,12 @@
 import logging
 import pathlib
-import sys
 
 import primalbedtools.bedfiles as bf
 from primalschemers import FKmer, RKmer  # type: ignore
 
 from primalscheme3.core.classes import PrimerPair
 from primalscheme3.core.config import PRIMER_COUNT_ATTR_STRING, Config
+from primalscheme3.core.errors import UsageError
 
 
 class BedPrimerPair(PrimerPair):
@@ -173,10 +173,9 @@ def read_in_extra_primers(
     # Check pools are within the range
     pools_in_bed = {primer.pool for primer in bedprimerpairs}
     if max(pools_in_bed) > config.n_pools:
-        logger.critical(
+        raise UsageError(
             f"The number of pools in the bedfile is greater than --npools: "
             f"{max(pools_in_bed)} > {config.n_pools}"
         )
-        sys.exit(1)
 
     return bedprimerpairs

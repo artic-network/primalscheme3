@@ -447,8 +447,7 @@ def repair(
     bedfile_chroms: set[str] = {pp.chrom_name for pp in all_primerpairs}  # type: ignore
 
     if None in bedfile_chroms:
-        logger.warning("Invalid bedfile. Chrom name has been parsed to None")
-        exit()
+        raise UsageError("Invalid bedfile. Chrom name has been parsed to None")
 
     # Read in the MSA file
     msa_obj = MSA(
@@ -464,15 +463,13 @@ def repair(
     msa_seq_names_to_index = {id: i for i, id in enumerate(msa_obj._seq_dict.keys())}
     names_in_both = bedfile_chroms.intersection(msa_seq_names_to_index.keys())
     if len(names_in_both) == 0:
-        logger.warning(
+        raise UsageError(
             f"BedFile Chrom names ({', '.join(bedfile_chroms)}) not found in MSA seq IDs"
         )
-        exit()
     elif len(names_in_both) > 1:
-        logger.warning(
+        raise UsageError(
             f"Multiple BedFile Chrom names ({', '.join(names_in_both)}) found in MSA seq IDs"
         )
-        exit()
 
     # Change the MSA chrom to the correct ref
     msa_obj.set_reference_genome(msa_seq_names_to_index[names_in_both.pop()])

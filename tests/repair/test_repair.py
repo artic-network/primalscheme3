@@ -589,9 +589,9 @@ class TestRepairEdgeCases(unittest.TestCase):
         self.assertNotIn("Can be added", log)
         self.assertNotIn("failed", log)
 
-    def test_missing_reference_chrom_exits(self):
+    def test_missing_reference_chrom_raises(self):
         ref = read_reference()
-        with self.assertRaises(SystemExit):
+        with self.assertRaises(UsageError):
             run_repair({"not_the_ref": ref, "other": ref}, self.tmp)
 
     def test_log_file_per_run(self):
