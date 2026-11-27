@@ -356,6 +356,7 @@ def replace_primerpair(
         force=force,
         mode=mode,
         mask_old_sites=mask_old_sites,
+        file_config=_cfg,
     )
 
 

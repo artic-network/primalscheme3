@@ -16,7 +16,12 @@ from primalschemers import (
 
 from primalscheme3.core.classes import PrimerPair
 from primalscheme3.core.config import IUPAC_ALL_ALLOWED_DNA, Config, MappingType
-from primalscheme3.core.digest_report import LOW_FREQ, failure_table, site_failures
+from primalscheme3.core.digest_report import (
+    LOW_FREQ,
+    failure_summary,
+    failure_table,
+    site_failures,
+)
 from primalscheme3.core.downsample import (
     _ds_pool_init,
     _ds_pool_worker,
@@ -33,7 +38,7 @@ from primalscheme3.core.errors import (
 from primalscheme3.core.get_window import get_r_window_FAST2
 from primalscheme3.core.mapping import create_mapping, ref_index_to_msa
 from primalscheme3.core.primerscorer import PrimerScorer
-from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.progress_tracker import PROCESS_PRIMERPAIRS, ProgressManager
 from primalscheme3.core.seq_functions import remove_end_insertion
 from primalscheme3.core.thermo import forms_hairpin
 
@@ -152,7 +157,7 @@ def generate_valid_primerpairs(
     ## Generate all primerpairs without checking
     checked_pp = []
     pt = progress_manager.create_sub_progress(
-        iter=fkmers, process="Generating primer pairs", chrom=chrom
+        iter=fkmers, process=PROCESS_PRIMERPAIRS, chrom=chrom
     )
     for fkmer in pt:
         fkmer_start = min(fkmer.starts())
@@ -256,6 +261,7 @@ class MSA:
 
         # Add empty lists for the primerpairs, fkmers and rkmers
         self.primerpairs = []
+        self.digest_summary = None
         self.fkmers = []
         self.rkmers = []
 
@@ -314,6 +320,7 @@ class MSA:
         indexes: tuple[list[int], list[int]] | None = None,  # type: ignore
         rs_thermo=True,
         py_hairpin=True,
+        output_dir: pathlib.Path | None = None,
     ) -> None:
         """
         Digest the MSA using the Rust Digester and optionally downsample and filter kmers.
@@ -384,7 +391,7 @@ class MSA:
             # config.downsample_plot as it is slow and verbose.
             plot_dir = None
             if config.downsample_plot:
-                plot_dir = config.output / "work" / "downsample_plots"
+                plot_dir = (output_dir or config.output) / "work" / "downsample_plots"
                 os.makedirs(plot_dir, exist_ok=True)
             plot_outdir = str(plot_dir) if plot_dir is not None else None
 
@@ -461,6 +468,12 @@ class MSA:
                 if res.kept is not None
             ]
 
+        self.digest_summary = {
+            **failure_summary(rejected, n_sites),
+            "n_fkmers": len(self.fkmers),
+            "n_rkmers": len(self.rkmers),
+            "downsampled": bool(config.downsample),
+        }
         if self.logger:
             stage = " after downsampling" if config.downsample else ""
             self.logger.info(

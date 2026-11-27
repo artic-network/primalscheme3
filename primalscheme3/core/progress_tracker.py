@@ -3,6 +3,8 @@ from collections.abc import Iterator
 from tqdm import tqdm
 
 CHROM_FILE_CREATION = "file creation"
+PROCESS_PRIMERPAIRS = "Generating primer pairs"
+PROCESS_SCHEME = "Creating Scheme"
 PROCESS_OUTPUTS = "Creating output files"
 
 

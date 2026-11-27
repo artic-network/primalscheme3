@@ -1,4 +1,5 @@
 import pathlib
+import tempfile
 import unittest
 
 from primalscheme3.core.config import Config
@@ -39,6 +40,23 @@ class TestMSA(unittest.TestCase):
                 progress_manager=pm,
                 config=self.config,
             )
+
+    def test_digest_rs_uses_explicit_output_dir_for_downsample_plots(self):
+        with tempfile.TemporaryDirectory(dir="tests/core") as d:
+            tmp = pathlib.Path(d)
+            unused_out = tmp / "unused_cfg_output"
+            actual_out = tmp / "actual_output"
+            cfg = Config(downsample=True, downsample_plot=True, output=unused_out)
+            msa = MSA(
+                name="mismatch",
+                path=pathlib.Path("tests/core/test_mismatch.fasta").absolute(),
+                msa_index=0,
+                progress_manager=ProgressManager(),
+                config=cfg,
+            )
+            msa.digest_rs(cfg, output_dir=actual_out)
+            self.assertTrue((actual_out / "work" / "downsample_plots").is_dir())
+            self.assertFalse(unused_out.exists())
 
 
 class TestParseMSA(unittest.TestCase):

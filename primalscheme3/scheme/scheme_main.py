@@ -1,5 +1,6 @@
 import hashlib
 import pathlib
+from collections import Counter
 
 # Interaction checker
 from primalscheme3.core.bedfiles import (
@@ -7,11 +8,21 @@ from primalscheme3.core.bedfiles import (
 )
 from primalscheme3.core.config import Config
 from primalscheme3.core.errors import DigestionFailNoPrimerPairs, UsageError
-from primalscheme3.core.logger import setup_rich_logger
-from primalscheme3.core.mismatches import MatchDB, background_checksums
+from primalscheme3.core.mismatches import background_checksums
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.outputs import write_outputs
-from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.progress_tracker import PROCESS_SCHEME, ProgressManager
+from primalscheme3.core.report import (
+    NO_FIRST_PRIMERPAIR,
+    NO_KMERS,
+    NO_PRIMERPAIRS,
+    RunReport,
+    create_matchdb,
+    prepare_run_dir,
+    report_msa_digest,
+    report_multiplex,
+    run_lifecycle,
+)
 from primalscheme3.scheme.classes import Scheme, SchemeReturn
 
 
@@ -23,9 +34,12 @@ def schemecreate(
     force: bool = False,
     input_bedfile: pathlib.Path | None = None,
     offline_plots: bool = True,
-):
+) -> RunReport:
     """
     Creates a scheme based on multiple sequence alignments (MSA).
+
+    Returns the run's report, which is also written to work/report.json,
+    on failure too.
 
     Args:
         msa (list[pathlib.Path]): A list of paths to MSA files.
@@ -37,40 +51,35 @@ def schemecreate(
         offline_plots (bool): If True, plots will be generated for offline use.
 
     Raises:
-        SystemExit: If the output directory already exists and the force flag is not set.
+        UsageError: If the inputs are invalid, e.g. the output directory already exists and the force flag is not set.
     """
+    with run_lifecycle("scheme", output_dir) as report:
+        _schemecreate(
+            msa, output_dir, config, pm, force, input_bedfile, offline_plots, report
+        )
+    return report
+
+
+def _schemecreate(
+    msa: list[pathlib.Path],
+    output_dir: pathlib.Path,
+    config: Config,
+    pm: ProgressManager | None,
+    force: bool,
+    input_bedfile: pathlib.Path | None,
+    offline_plots: bool,
+    report: RunReport,
+) -> None:
     ARG_MSA = msa
-    OUTPUT_DIR = pathlib.Path(output_dir).absolute()  # Keep absolute path
 
     # Create the Config_dict
     cfg_dict = config.to_dict()
 
-    # See if the output dir already exists.
-    if OUTPUT_DIR.is_dir() and not force:
-        raise UsageError(f"{OUTPUT_DIR} already exists, please use --force to override")
-
-    # Create the output dir and a work subdir
-    pathlib.Path.mkdir(OUTPUT_DIR, exist_ok=True)
-    pathlib.Path.mkdir(OUTPUT_DIR / "work", exist_ok=True)
-
-    # Set up the logger
-    logger = setup_rich_logger(str(OUTPUT_DIR / "work/file.log"))
-
-    if pm is None:
-        pm = ProgressManager()
+    OUTPUT_DIR, logger, pm = prepare_run_dir(output_dir, force, config, report, pm)
 
     # Create the mismatch db
-    logger.info(
-        "Creating the Mismatch Database",
-    )
-    mismatch_db = MatchDB(
-        [str(x) for x in ARG_MSA] if config.use_matchdb else [],
-        config.background_genomes if config.use_matchdb else [],
-        config,
-    )
-    if config.background_genomes and not config.use_matchdb:
-        logger.warning("Background genomes are ignored as the mismatch db is off")
-    logger.info(mismatch_db.describe())
+    logger.info("Creating the Mismatch Database")
+    mismatch_db = create_matchdb([str(x) for x in ARG_MSA], config, logger, report)
 
     # If the bedfile flag is given add the primers into the scheme
     if input_bedfile is not None:
@@ -130,7 +139,7 @@ def schemecreate(
     # Read in all MSAs before digestion
     for msa_index, msa_obj in msa_dict.items():
         # Digest the MSA into FKmers and RKmers
-        msa_obj.digest_rs(config, None)  # Default to one core
+        msa_obj.digest_rs(config, None, output_dir=OUTPUT_DIR)  # Default to one core
 
         # Add the msa to the scheme
         msa_dict[msa_index] = msa_obj
@@ -138,6 +147,13 @@ def schemecreate(
         if len(msa_obj.fkmers) == 0 or len(msa_obj.rkmers) == 0:
             logger.critical(
                 f"No valid FKmers or RKmers found for [blue]{msa_obj._chrom_name}[/blue]"
+            )
+            report_msa_digest(report, msa_obj)
+            report.add_message(
+                "error",
+                NO_KMERS,
+                f"No usable primer sites found for {msa_obj._chrom_name}",
+                chrom=msa_obj.name,
             )
             continue
 
@@ -152,9 +168,16 @@ def schemecreate(
             f"[green]{len(msa_obj.primerpairs)}[/green] possible amplicons"
         )
 
+        report_msa_digest(report, msa_obj)
         if len(msa_obj.primerpairs) == 0:
             logger.critical(
                 f"No valid primers found for [blue]{msa_obj._chrom_name}[/blue]"
+            )
+            report.add_message(
+                "error",
+                NO_PRIMERPAIRS,
+                f"No primer pairs could be made for {msa_obj._chrom_name}",
+                chrom=msa_obj.name,
             )
         else:
             msa_has_primerpairs_bool[msa_index] = True
@@ -197,8 +220,9 @@ def schemecreate(
     for msa_index, msa_obj in msa_dict.items():
         # Set up the pm for the MSA
         scheme_pt = pm.create_sub_progress(
-            iter=None, chrom=msa_obj.name, process="Creating Scheme", leave=False
+            iter=None, chrom=msa_obj.name, process=PROCESS_SCHEME, leave=False
         )
+        walk: Counter[str] = Counter()
         scheme_pt.manual_update(n=0, total=msa_obj.array.shape[1], flush=True)
 
         while True:
@@ -209,7 +233,9 @@ def schemecreate(
             if scheme._last_pp_added:
                 scheme_pt.manual_update(n=scheme._last_pp_added[-1].rprimer.region()[1])
 
-            match scheme.try_ol_primerpairs(msa_obj.primerpairs, msa_index):
+            ol_result = scheme.try_ol_primerpairs(msa_obj.primerpairs, msa_index)
+            walk[ol_result.name] += 1
+            match ol_result:
                 case SchemeReturn.ADDED_OL_PRIMERPAIR:
                     last_pp_added = scheme._last_pp_added[-1]
                     logger.info(
@@ -232,12 +258,20 @@ def schemecreate(
                     logger.warning(
                         f"No valid primerpairs found for [blue]{msa_obj._chrom_name}[/blue]",
                     )
+                    report.add_message(
+                        "warning",
+                        NO_FIRST_PRIMERPAIR,
+                        f"No primer pair could be added for {msa_obj._chrom_name}",
+                        chrom=msa_obj.name,
+                    )
                     break
 
             # Try to backtrack
             if config.backtrack:
                 logger.info("Backtracking...")
-                match scheme.try_backtrack(msa_obj.primerpairs, msa_index):
+                backtrack_result = scheme.try_backtrack(msa_obj.primerpairs, msa_index)
+                walk[backtrack_result.name] += 1
+                match backtrack_result:
                     case SchemeReturn.ADDED_BACKTRACKED:
                         last_pp_added = scheme._last_pp_added[-1]
                         logger.info(
@@ -251,7 +285,9 @@ def schemecreate(
                         pass  # Do nothing move on to next step
 
             # Try and add a walking primer
-            match scheme.try_walk_primerpair(msa_obj.primerpairs, msa_index):
+            walk_result = scheme.try_walk_primerpair(msa_obj.primerpairs, msa_index)
+            walk[walk_result.name] += 1
+            match walk_result:
                 case SchemeReturn.ADDED_WALK_PRIMERPAIR:
                     last_pp_added = scheme._last_pp_added[-1]
                     logger.info(
@@ -262,7 +298,9 @@ def schemecreate(
                     break
 
         if config.circular:
-            match scheme.try_circular(msa_obj):
+            circular_result = scheme.try_circular(msa_obj)
+            walk[circular_result.name] += 1
+            match circular_result:
                 case SchemeReturn.ADDED_CIRCULAR:
                     last_pp_added = scheme._last_pp_added[-1]
                     logger.info(
@@ -276,10 +314,12 @@ def schemecreate(
         # Close the progress tracker
         scheme_pt.manual_update(n=scheme_pt.total)
         scheme_pt.close()
+        report.msa(msa_obj.name)["walk"] = dict(walk)
 
     for table in scheme.check_tables():
         logger.info(table)
     cfg_dict["pair_checks"] = scheme.check_summary()
+    report_multiplex(report, scheme)
 
     # Write output files
     logger.info("Writing output files")

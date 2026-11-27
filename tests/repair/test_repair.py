@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import pathlib
@@ -922,6 +923,46 @@ class TestPrimerNameInvariance(unittest.TestCase):
         self.assertTrue(variant[:51].endswith(by_name[f"{new_uuid}_1_LEFT_3"]))
         orig_names = {r[3] for r in bed_rows(bed.read_text())}
         self.assertTrue(orig_names <= set(by_name))
+
+    def test_repair_preserves_metadata_writes_tsv_and_report_summary(self):
+        ref = read_reference()
+        variant = snp(ref, SNP_POS)
+        custom_cfg = self.tmp / "panel_config.json"
+        cfg_data = json.loads(SCHEME_CONFIG.read_text())
+        cfg_data.update(
+            {
+                "mode": "region-only",
+                "region_bedfile": "regions.bed",
+                "background_data": {"bg.fasta": "deadbeef"},
+            }
+        )
+        custom_cfg.write_text(json.dumps(cfg_data))
+        msa = self.tmp / "msa.fasta"
+        msa.write_text(f">{CHROM}\n{ref}\n>var1\n{variant}\n>var2\n{variant}\n")
+        out = self.tmp / "out"
+        report = repair(
+            config_path=custom_cfg,
+            msa_path=msa,
+            bedfile_path=SCHEME_BED,
+            output_dir=out,
+            force=True,
+            pm=None,
+            offline_plots=False,
+        )
+        written_cfg = json.loads((out / "config.json").read_text())
+        self.assertEqual(written_cfg["mode"], "region-only")
+        self.assertEqual(written_cfg["region_bedfile"], "regions.bed")
+        self.assertEqual(written_cfg["background_data"], {"bg.fasta": "deadbeef"})
+        self.assertEqual(
+            written_cfg["primer.bed.md5"],
+            hashlib.md5((out / "primer.bed").read_bytes()).hexdigest(),
+        )
+        self.assertTrue((out / "work" / "primer_mismatches.tsv").is_file())
+        self.assertIsNotNone(report.repair)
+        self.assertEqual(report.repair["chromname"], CHROM)
+        self.assertGreater(len(report.repair["added"]), 0)
+        written_report = json.loads((out / "work" / "report.json").read_text())
+        self.assertEqual(written_report["repair"], report.repair)
 
 
 if __name__ == "__main__":

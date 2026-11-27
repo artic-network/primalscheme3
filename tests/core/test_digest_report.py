@@ -6,7 +6,11 @@ from rich.console import Console
 
 from primalscheme3.core import downsample as ds
 from primalscheme3.core.config import Config
-from primalscheme3.core.digest_report import failure_table, site_failures
+from primalscheme3.core.digest_report import (
+    failure_summary,
+    failure_table,
+    site_failures,
+)
 from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.msa import MSA, digest_kwargs
 from primalscheme3.core.progress_tracker import ProgressManager
@@ -92,6 +96,47 @@ class TestSiteFailures(unittest.TestCase):
     def test_only_low_freq(self):
         kmer = ReturnAllKmer([BASE], [1.0], [["LowFreq"]])
         self.assertEqual(site_failures(kmer), checks("OnlyLowFreq"))
+
+
+class TestFailureSummary(unittest.TestCase):
+    def test_counts_and_sections(self):
+        rejected = (
+            [checks("HighGC")] * 5
+            + [checks("HighGC", "PrimerDimer")] * 2
+            + [checks("ContainsN")]
+        )
+        summary = failure_summary(rejected, 20)
+        self.assertEqual(summary["n_sites"], 20)
+        self.assertEqual(summary["n_rejected"], 8)
+        self.assertEqual(summary["n_usable"], 12)
+        self.assertEqual(
+            summary["checks"],
+            [
+                {
+                    "check": "HighGC",
+                    "section": "thermo",
+                    "fails_at": 7,
+                    "only_failure": 5,
+                },
+                {
+                    "check": "PrimerDimer",
+                    "section": "interaction",
+                    "fails_at": 2,
+                    "only_failure": 0,
+                },
+                {
+                    "check": "ContainsN",
+                    "section": "alignment",
+                    "fails_at": 1,
+                    "only_failure": 1,
+                },
+            ],
+        )
+
+    def test_nothing_rejected(self):
+        summary = failure_summary([], 10)
+        self.assertEqual(summary["n_usable"], 10)
+        self.assertEqual(summary["checks"], [])
 
 
 class TestFailureTable(unittest.TestCase):

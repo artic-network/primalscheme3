@@ -9,13 +9,29 @@ from primalschemers import FKmer, RKmer, do_pool_interact  # type: ignore
 
 # Core imports
 from primalscheme3.core.bedfiles import read_bedlines_to_bedprimerpairs
-from primalscheme3.core.config import PRIMER_COUNT_ATTR_STRING, Config, MappingType
+from primalscheme3.core.config import (
+    METADATA_KEYS,
+    PRIMER_COUNT_ATTR_STRING,
+    Config,
+    MappingType,
+    config_changes,
+)
 from primalscheme3.core.errors import UsageError
-from primalscheme3.core.logger import setup_rich_logger
 from primalscheme3.core.mapping import check_for_end_on_gap, fix_end_on_gap
 from primalscheme3.core.msa import MSA, digest_kwargs
-from primalscheme3.core.primer_visual import primer_mismatch_heatmap
+from primalscheme3.core.primer_visual import (
+    MISMATCH_TSV_HEADER,
+    mismatch_heatmap_html,
+    mismatch_tsv_rows,
+    primer_mismatches,
+)
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.report import (
+    RunReport,
+    bedline_primer_counts,
+    prepare_run_dir,
+    run_lifecycle,
+)
 from primalscheme3.core.seq_functions import primer_edit_dist
 
 # Tags on a return_all digest's statuses and errors that are not failures
@@ -95,6 +111,24 @@ class RepairSummary:
     failed: list[tuple[str, str, float, str]] = field(default_factory=list)
     minor_alleles: list[tuple[str, str, float]] = field(default_factory=list)
     mismatched_sites: list[str] = field(default_factory=list)
+
+    def to_dict(self, chromname: str) -> dict:
+        return {
+            "chromname": chromname,
+            "added": [
+                {"site": site, "seq": seq, "count": count}
+                for site, seq, count in self.added
+            ],
+            "failed": [
+                {"site": site, "seq": seq, "count": count, "reason": reason}
+                for site, seq, count, reason in self.failed
+            ],
+            "minor_alleles": [
+                {"site": site, "seq": seq, "count": count}
+                for site, seq, count in self.minor_alleles
+            ],
+            "mismatched_sites": list(self.mismatched_sites),
+        }
 
 
 def report_check(
@@ -410,36 +444,54 @@ def repair(
     pm: ProgressManager | None,
     min_base_freq: float | None = None,
     offline_plots: bool = True,
-):
-    OUTPUT_DIR = pathlib.Path(output_dir).absolute()  # Keep absolute path
+) -> RunReport:
+    """
+    Repairs a primer scheme against a new MSA. Returns the run's report, which
+    is also written to work/report.json, on failure too.
+    """
+    with run_lifecycle("repair", output_dir) as report:
+        _repair(
+            config_path,
+            msa_path,
+            bedfile_path,
+            output_dir,
+            force,
+            pm,
+            report,
+            min_base_freq=min_base_freq,
+            offline_plots=offline_plots,
+        )
+    return report
 
+
+def _repair(
+    config_path: pathlib.Path,
+    msa_path: pathlib.Path,
+    bedfile_path: pathlib.Path,
+    output_dir: pathlib.Path,
+    force: bool,
+    pm: ProgressManager | None,
+    report: RunReport,
+    min_base_freq: float | None = None,
+    offline_plots: bool = True,
+) -> None:
     # Read in the config file
     with open(config_path) as f:
-        base_cfg = json.load(f)
+        file_cfg = json.load(f)
 
-    msa_data = dict(base_cfg.get("msa_data") or {})
+    msa_data = dict(file_cfg.get("msa_data") or {})
 
     # Parse params from the config
-    config = Config(**base_cfg)
+    config = Config(**file_cfg)
     if min_base_freq is not None:
         config.min_base_freq = min_base_freq
-    base_cfg = config.to_dict()
+    base_cfg = {k: file_cfg[k] for k in METADATA_KEYS if k in file_cfg}
+    base_cfg.update(config.to_dict())
     base_cfg["msa_data"] = msa_data
 
-    # See if the output dir already exists
-    if OUTPUT_DIR.is_dir() and not force:
-        raise UsageError(f"{OUTPUT_DIR} already exists, please use --force to override")
-
-    # Create the output dir and a work subdir
-    pathlib.Path.mkdir(OUTPUT_DIR, exist_ok=True)
-    pathlib.Path.mkdir(OUTPUT_DIR / "work", exist_ok=True)
-
-    ## Set up the logger
-    logger = setup_rich_logger(str(OUTPUT_DIR / "work" / "file.log"))
-
-    ## Set up the progress manager
-    if pm is None:
-        pm = ProgressManager()
+    OUTPUT_DIR, logger, pm = prepare_run_dir(output_dir, force, config, report, pm)
+    for change in config_changes(file_cfg, config):
+        logger.debug(f"Config param updated: {change}")
 
     # Read in the bedfile, preserving original BedLines and headers verbatim
     bed_headers, orig_bedlines = bf.BedLineParser.from_file(bedfile_path)
@@ -609,6 +661,9 @@ def repair(
     repaired_bedlines = build_repaired_bedlines(
         orig_bedlines, added_by_group, new_prefix=msa_obj._uuid
     )
+    primer_counts = bedline_primer_counts(repaired_bedlines, n_pools=n_pools)
+    report.primer_counts = primer_counts
+    base_cfg["primer_counts"] = primer_counts
     header_lines = [
         h.strip() if h.startswith("#") else f"# {h.strip()}"
         for h in (bed_headers or ["# artic-bed-version v3.0"])
@@ -618,6 +673,7 @@ def repair(
         "\n".join([*header_lines, *(bl.to_bed().strip() for bl in repaired_bedlines)])
         + "\n"
     )
+    base_cfg["primer.bed.md5"] = hashlib.md5(bed_out.read_bytes()).hexdigest()
 
     # Amplicon and primertrimmed files should not have changed. Can be copied from the input dir
     # Not sure how to handle the amplicon names, as the primerstem has changed?
@@ -625,23 +681,28 @@ def repair(
 
     # Write the config, with the new MSA's entry
     config_out = OUTPUT_DIR / "config.json"
-    config_out.write_text(json.dumps(base_cfg, sort_keys=True))
+    config_out.write_text(json.dumps(base_cfg, sort_keys=True, indent=2) + "\n")
 
-    # Write the primer mismatch plot against the repaired bedfile
+    # Write the primer mismatch plot and TSV against the repaired bedfile
     plot_out: pathlib.Path | None = OUTPUT_DIR / "primer.html"
     try:
+        mismatches = primer_mismatches(
+            array=msa_obj.array.copy(),
+            seqdict=msa_obj._seq_dict,
+            bedfile=bed_out,
+            mapping=MappingType.FIRST,
+        )
         plot_out.write_text(
-            primer_mismatch_heatmap(
-                array=msa_obj.array.copy(),
-                seqdict=msa_obj._seq_dict,
-                bedfile=bed_out,
-                offline_plots=offline_plots,
-                mapping=MappingType.FIRST,
-            )
+            mismatch_heatmap_html(mismatches, offline_plots=offline_plots)
+        )
+        (OUTPUT_DIR / "work" / "primer_mismatches.tsv").write_text(
+            MISMATCH_TSV_HEADER + "\n" + mismatch_tsv_rows(mismatches)
         )
     except UsageError as exc:
         logger.warning(f"Skipping primer mismatch plot: {exc}")
         plot_out = None
+
+    report.repair = summary.to_dict(msa_obj._chrom_name)
 
     log_repair_summary(
         summary,
