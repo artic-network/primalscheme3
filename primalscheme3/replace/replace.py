@@ -1,6 +1,5 @@
 import json
 import pathlib
-from collections import Counter
 from enum import Enum
 
 # Interaction checker
@@ -14,7 +13,7 @@ from primalscheme3.core.create_report_data import (
 from primalscheme3.core.create_reports import generate_all_plots_html
 from primalscheme3.core.errors import UsageError
 from primalscheme3.core.logger import setup_rich_logger
-from primalscheme3.core.mismatches import MatchDB
+from primalscheme3.core.mismatches import MatchDB, background_checksums
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.multiplex import Multiplex, PrimerPairCheck
 from primalscheme3.core.primer_visual import (
@@ -114,7 +113,15 @@ def replace(
 
     # Create the multiplex object.
     msa_dict = {wanted_pp.msa_index: msa}
-    match_db = MatchDB([], [], config)
+    match_db = MatchDB(
+        [str(msapath)] if config.use_matchdb else [],
+        config.background_genomes if config.use_matchdb else [],
+        config,
+    )
+    if config.background_genomes and not config.use_matchdb:
+        logger.warning("Background genomes are ignored as the mismatch db is off")
+    logger.info(match_db.describe())
+    match_db.prescreen_msas({}, bedprimerpairs)
     multiplex = Multiplex(config, match_db, msa_dict)
 
     # Add all primers into the multiplex
@@ -123,56 +130,26 @@ def replace(
 
     # Remove the wanted_pp
     multiplex.remove_primerpair(wanted_pp)
+    multiplex.recalculate_coverage()
 
-    # Find any ols pp
-    fp_ol = set(multiplex._lookup[wanted_pp.msa_index][:, wanted_pp.fprimer.end])
-    rp_ol = set(multiplex._lookup[wanted_pp.msa_index][:, wanted_pp.rprimer.start - 1])
-
-    # Parse the overlaps to find the coords for the primers
-    left_ol_ref_index = None
-    for overlapping_fp in fp_ol:
-        # Skip None
-        if overlapping_fp is None:
-            continue
-        if (
-            left_ol_ref_index is None
-            or overlapping_fp.rprimer.start - 1 > left_ol_ref_index
-        ):
-            left_ol_ref_index = wanted_pp.rprimer.start - 1
-
-    # If no left ol set the index to something reasonable
-    if left_ol_ref_index is None:
-        left_ol_ref_index = max(0, wanted_pp.rprimer.start)
-
+    max_ref_index = max(msa._ref_to_msa)
     findexes = [
         *range(
-            msa._ref_to_msa[max(0, left_ol_ref_index - (config.amplicon_size_max * 2))],
-            msa._ref_to_msa[left_ol_ref_index],
+            msa._ref_to_msa[
+                max(0, wanted_pp.rprimer.start - (config.amplicon_size_max * 2))
+            ],
+            msa._ref_to_msa[wanted_pp.rprimer.start],
         )
     ]
-
-    right_ol_ref_index = None
-    for overlapping_rpp in rp_ol:
-        # Skip None
-        if overlapping_rpp is None:
-            continue
-        if (
-            right_ol_ref_index is None
-            or overlapping_rpp.fprimer.end < right_ol_ref_index
-        ):
-            right_ol_ref_index = overlapping_rpp.fprimer.end
-
-    # If no left ol set the index to something reasonable
-    if right_ol_ref_index is None:
-        right_ol_ref_index = max(0, wanted_pp.fprimer.end)
-
     rindexes = [
         *range(
-            msa._ref_to_msa[right_ol_ref_index],
-            min(
-                msa.array.shape[1],
-                msa._ref_to_msa[right_ol_ref_index + config.amplicon_size_max * 2],
-            ),
+            msa._ref_to_msa[wanted_pp.fprimer.end],
+            msa._ref_to_msa[
+                min(
+                    max_ref_index,
+                    wanted_pp.fprimer.end + config.amplicon_size_max * 2,
+                )
+            ],
         )
     ]
 
@@ -188,7 +165,7 @@ def replace(
         unwanted_f_ends = unwanted_f_ends.union(
             range(min(wanted_pp.fprimer.starts()), wanted_pp.fprimer.end)
         )
-        unwanted_r_starts = unwanted_f_ends.union(
+        unwanted_r_starts = unwanted_r_starts.union(
             range(wanted_pp.rprimer.start, max(wanted_pp.rprimer.ends()))
         )
 
@@ -212,14 +189,14 @@ def replace(
         logger.critical("Failed to generate amplicons. Please increase amplicon size.")
         return
 
+    n_screened = match_db.prescreen_msas(msa_dict)
+    logger.info(f"Screened {n_screened:,} primer 3' ends for mispriming")
+
     # Throw all the possible pp at the multiplex and see what sticks
     valid_pp = []
 
-    # Keep track of the statuses
-    results_counter = Counter()
     for pp in msa.primerpairs:
         result = multiplex.check_primerpair_can_be_added(pp, wanted_pp.pool)
-        results_counter.update([result])
 
         if result == PrimerPairCheck.OK:
             pp.amplicon_number = wanted_pp.amplicon_number
@@ -228,26 +205,27 @@ def replace(
             valid_pp.append(pp)
 
     # Report the status
-    for k, v in results_counter.most_common():
-        logger.info(f"{k}: {v}")
+    for table in multiplex.check_tables():
+        logger.info(table)
 
     if len(valid_pp) == 0:
         logger.critical("No valid primerpairs can be added.")
         return
 
-    # Sort the pp depending on a score
-    #  The primer which adds the most coverage (bool array so low sum means lots of uncovered bases)
+    # Most uncovered bases gained, then least redundant coverage, then fewest seqs
+    coverage = multiplex._coverage[wanted_pp.msa_index]
     valid_pp.sort(
         key=lambda pp: (
-            multiplex._coverage[pp.msa_index][pp.fprimer.end : pp.rprimer.start].sum(),
+            -(~coverage[pp.fprimer.end : pp.rprimer.start]).sum(),
+            coverage[pp.fprimer.end : pp.rprimer.start].sum(),
             len(pp.all_seqs()),
         )
     )
 
-    # Write the config out
     cfg_dict = config.to_dict()
-    with open(output / "config.json", "w") as outfile:
-        outfile.write(json.dumps(cfg_dict, sort_keys=True))
+    cfg_dict["pair_checks"] = multiplex.check_summary()
+    cfg_dict["background_data"] = background_checksums(config.background_genomes)
+    (output / "config.json").write_text(json.dumps(cfg_dict, sort_keys=True))
 
     # Write all valid primers to file
     if mode == ReplaceRunModes.ListAll:

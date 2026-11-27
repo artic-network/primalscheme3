@@ -164,6 +164,72 @@ class TestReplaceModes(unittest.TestCase):
             )
             self.assertTrue((out / "primer.bed").stat().st_size > 0)
 
+    def test_mask_old_sites_excludes_old_reverse_starts(self):
+        with tempfile.TemporaryDirectory(dir="tests/integration") as d:
+            out = pathlib.Path(d)
+            self.run_replace(
+                out,
+                "1540b43d_11_RIGHT_1",
+                mode=ReplaceRunModes.ListAll,
+                mask_old_sites=True,
+            )
+            right_starts = [
+                int(line.split("\t")[1])
+                for line in (out / "primer.bed").read_text().splitlines()
+                if line and not line.startswith("#") and line.split("\t")[5] == "-"
+            ]
+            self.assertGreater(len(right_starts), 0)
+            masked = set(range(11658, 11686))
+            self.assertEqual(set(right_starts) & masked, set())
+
+    def test_replace_near_3p_end_does_not_keyerror(self):
+        cfg = self.config()
+        cfg.amplicon_size_max = 1200
+        with tempfile.TemporaryDirectory(dir="tests/integration") as d:
+            out = pathlib.Path(d)
+            replace(
+                config=cfg,
+                primerbed=SCHEME_DIR / "primer.bed",
+                primername="1540b43d_29_RIGHT_1",
+                msapath=SCHEME_DIR / "work" / "reference.fasta",
+                pm=None,
+                output=out,
+                force=True,
+                mode=ReplaceRunModes.ListAll,
+            )
+            self.assertTrue((out / "primer.bed").is_file())
+
+    def test_replace_uses_matchdb_and_records_pair_checks(self):
+        ref_seq = "".join(
+            (SCHEME_DIR / "work" / "reference.fasta").read_text().splitlines()[1:]
+        )
+        with tempfile.TemporaryDirectory(dir="tests/integration") as d:
+            d = pathlib.Path(d)
+            bg = d / "bg.fasta"
+            bg.write_text(f">decoy\n{ref_seq[10500:11500]}\n")
+            out = d / "out"
+            cfg = self.config()
+            cfg.amplicon_size_max = 1200
+            cfg.background_genomes = [str(bg)]
+            replace(
+                config=cfg,
+                primerbed=SCHEME_DIR / "primer.bed",
+                primername="1540b43d_11_RIGHT_1",
+                msapath=SCHEME_DIR / "work" / "reference.fasta",
+                pm=None,
+                output=out,
+                force=True,
+                mode=ReplaceRunModes.ListAll,
+            )
+            written = json.loads((out / "config.json").read_text())
+            self.assertIn("pair_checks", written)
+            self.assertGreater(written["pair_checks"]["OK"], 0)
+            self.assertGreater(written["pair_checks"]["MISPRIMING"], 0)
+            self.assertEqual(
+                set(written.get("background_data", {}).keys()),
+                {str(bg)},
+            )
+
     def test_chrom_mismatch_is_a_usage_error(self):
         with tempfile.TemporaryDirectory(dir="tests/integration") as d:
             d = pathlib.Path(d)
