@@ -20,6 +20,7 @@ from primalscheme3.core.progress_tracker import ProgressManager
 from primalscheme3.interaction.interaction import (
     visualise_interactions,
 )
+from primalscheme3.mispriming.mispriming import mispriming_search
 from primalscheme3.panel.panel_main import PanelRunModes, panelcreate
 from primalscheme3.repair.repair import repair
 from primalscheme3.replace.replace import ReplaceRunModes, replace
@@ -78,7 +79,10 @@ def primalscheme3(
     pass
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Design a tiling amplicon primer scheme across one or more MSAs",
+)
 def scheme_create(
     msa: Annotated[
         list[pathlib.Path],
@@ -228,7 +232,9 @@ def scheme_create(
     ] = Config.primer_scorer_model,
 ):
     """
-    Creates a tiling overlap scheme for each MSA file
+    Designs a whole-genome tiling overlap primer scheme across one or more
+    input MSAs, pooling amplicons to avoid primer-dimers and off-target
+    mispriming, and writes BED files, reference FASTA, config, and QC plots.
     """
     # Update the config with CLI params
     config = Config(**locals())
@@ -249,7 +255,10 @@ def scheme_create(
     )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Find or substitute a replacement primer pair for one amplicon",
+)
 def replace_primerpair(
     primername: Annotated[
         str, typer.Argument(help="The name of the primer to replace")
@@ -317,7 +326,10 @@ def replace_primerpair(
     ] = True,
 ):
     """
-    Replaces a primerpair in a bedfile
+    Designs replacement primer pairs for a single amplicon in an existing
+    primer.bed against its MSA while checking pool dimers and mispriming. Use
+    --mode listall to write candidate options to primer.bed, or --mode addbest
+    to substitute the top-ranked replacement and regenerate all scheme outputs.
     """
 
     # Read in the config file
@@ -347,7 +359,10 @@ def replace_primerpair(
     )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Design a targeted or sparse multiplex primer panel across MSAs",
+)
 def panel_create(
     msa: Annotated[
         list[pathlib.Path],
@@ -491,7 +506,10 @@ def panel_create(
     ] = Config.primer_scorer_model,
 ):
     """
-    Creates a primer panel
+    Designs a non-tiling multiplex primer panel across one or more MSAs.
+    Supports targeting user-supplied regions (--mode region-only), maximising
+    coverage of high-entropy regions (--mode entropy), or spacing amplicons
+    evenly across each genome (--mode equal).
     """
     # Update the config with CLI params
     config = Config(**locals())
@@ -518,7 +536,10 @@ def panel_create(
     )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Report thermodynamic primer-dimer interactions within each pool",
+)
 def interactions(
     bedfile: Annotated[
         pathlib.Path,
@@ -537,12 +558,91 @@ def interactions(
     ] = -26.0,
 ):
     """
-    Shows all the primer-primer interactions within a bedfile
+    Screens all primers in a primer.bed for intra-pool primer-dimer
+    interactions below --threshold (dG) and prints interacting primer pairs.
     """
     visualise_interactions(bedfile, threshold)
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Screen a bedfile for off-target binding and products in background FASTAs",
+)
+def mispriming(
+    bedfile: Annotated[
+        pathlib.Path,
+        typer.Argument(
+            help="Path to the bedfile",
+            exists=True,
+            readable=True,
+            dir_okay=False,
+            resolve_path=True,
+        ),
+    ],
+    background: Annotated[
+        list[pathlib.Path],
+        typer.Option(
+            "--background",
+            help="FASTAs (plain or gzipped) to search. Each record is searched independently in its own ungapped 0-based coordinates ('-' gaps stripped). Only records whose sequence ID matches the bedfile chrom at the expected ungapped position are marked on_target; non-reference records in an MSA are treated as separate contigs so their intended amplicons are reported as products",
+            exists=True,
+            readable=True,
+            dir_okay=False,
+            resolve_path=True,
+        ),
+    ],
+    all_hits: Annotated[
+        bool,
+        typer.Option(
+            "--all-hits",
+            help="Report every binding site (0-based ungapped 3' end coordinate per contig), rather than the products",
+        ),
+    ] = False,
+    kmer_size: Annotated[
+        int,
+        typer.Option(
+            help="Length of the primers' 3' end that must match", min=1, max=32
+        ),
+    ] = Config._primer_size_default_min,
+    fuzzy: Annotated[
+        bool, typer.Option(help="Allow one mismatch in the 3' end kmer")
+    ] = Config.mismatch_fuzzy,
+    product_size: Annotated[
+        int | None,
+        typer.Option(
+            help="Report products shorter than this. Defaults to twice the longest amplicon in the bedfile",
+            min=1,
+        ),
+    ] = None,
+    output: Annotated[
+        pathlib.Path | None,
+        typer.Option(help="Write the TSV here, rather than stdout", dir_okay=False),
+    ] = None,
+):
+    """
+    Searches background FASTAs for where a bedfile's primers bind, and the
+    products primers in each pool would amplify. Every FASTA record is scanned
+    ungapped as an independent contig (0-based 3' end coordinates); intended
+    amplicons are only suppressed where contig ID and ungapped position match
+    the bedfile (non-reference genomes in an MSA are reported as products).
+    """
+    tsv = mispriming_search(
+        bedfile=bedfile,
+        background_paths=background,
+        kmer_size=kmer_size,
+        fuzzy=fuzzy,
+        max_size=product_size,
+        all_hits=all_hits,
+    )
+    if output is None:
+        typer.echo(tsv, nl=False)
+    else:
+        output.write_text(tsv)
+
+
+@app.command(
+    no_args_is_help=True,
+    short_help="Add variant primers at existing sites to cover new mutations in an MSA",
+)
 def repair_mode(
     bedfile: Annotated[
         pathlib.Path,
@@ -592,7 +692,11 @@ def repair_mode(
     ] = True,
 ):
     """
-    Repairs a primer scheme via adding more primers to account for new mutations
+    Checks existing primer sites against a new MSA containing the original
+    reference and variant genomes, adds valid pool-compatible primers for
+    uncovered mutations (with a new repair UUID while keeping existing primer
+    names unchanged), and writes an updated primer.bed, primer.html, and
+    config.json.
     """
     # Set up the progress manager
     pm = ProgressManager()
@@ -609,7 +713,10 @@ def repair_mode(
     )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Plot a per-genome primer mismatch heatmap for a bedfile and MSA",
+)
 def visualise_primer_mismatches(
     msa: Annotated[
         pathlib.Path,
@@ -647,7 +754,9 @@ def visualise_primer_mismatches(
     ] = True,
 ):
     """
-    Visualise mismatches between primers and the input genomes
+    Generates an interactive HTML heatmap of minimum base mismatches between
+    each primer cloud in a primer.bed and every genome in an MSA (grouping
+    mixed-UUID and hemi-nested alternates per site).
     """
 
     array, seqdict = parse_msa(msa)
@@ -664,7 +773,10 @@ def visualise_primer_mismatches(
         )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Plot predicted primer mismatch ΔCt penalties for a bedfile and MSA",
+)
 def visualise_primer_dct(
     msa: Annotated[
         pathlib.Path,
@@ -708,7 +820,9 @@ def visualise_primer_dct(
     ] = True,
 ):
     """
-    Visualise primer mismatch penalty (DCT) between primers and the input genomes
+    Generates an interactive HTML heatmap of predicted PCR ΔCt penalties
+    between each primer cloud in a primer.bed and every genome in an MSA
+    using a primer scorer model.
     """
     config = Config(primer_scorer_model=model)
 
@@ -727,7 +841,10 @@ def visualise_primer_dct(
         )
 
 
-@app.command(no_args_is_help=True)
+@app.command(
+    no_args_is_help=True,
+    short_help="Plot amplicon layout and primer positions along a reference genome",
+)
 def visualise_bedfile(
     bedfile: Annotated[
         pathlib.Path,
@@ -756,7 +873,8 @@ def visualise_bedfile(
     ] = pathlib.Path("bedfile.html"),
 ):
     """
-    Visualise the bedfile
+    Generates an interactive HTML plot of amplicon spans, pools, and primer
+    positions from a primer.bed against a reference genome FASTA.
     """
     import dnaio
 
@@ -783,7 +901,11 @@ def visualise_bedfile(
         )
 
 
-@app.command(no_args_is_help=True, hidden=True)
+@app.command(
+    no_args_is_help=True,
+    hidden=True,
+    short_help="Downsample primer clouds in an existing bedfile using predicted ΔCt",
+)
 def downsample_existing_scheme(
     bedfile: Annotated[
         pathlib.Path,
@@ -814,7 +936,7 @@ def downsample_existing_scheme(
         typer.Option(help="Will print graph visualisations of downsampling"),
     ] = False,
 ):
-    """Will try and reduce number of primers in a cloud using the primer scorer's ΔCt predictions"""
+    """Reduces primer cloud size in an existing primer.bed while keeping genome coverage within --downsample-max-dct using the primer scorer's ΔCt predictions, writing the downsampled BED to stdout."""
 
     config = Config(**locals())
     config.downsample = True
