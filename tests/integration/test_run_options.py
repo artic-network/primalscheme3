@@ -1,3 +1,4 @@
+import hashlib
 import json
 import pathlib
 import tempfile
@@ -162,7 +163,27 @@ class TestReplaceModes(unittest.TestCase):
                 mode=ReplaceRunModes.AddBest,
                 mask_old_sites=False,
             )
-            self.assertTrue((out / "primer.bed").stat().st_size > 0)
+            for name in (
+                "primer.bed",
+                "amplicon.bed",
+                "primertrim.amplicon.bed",
+                "reference.fasta",
+                "config.json",
+                "plot.html",
+                "primer.html",
+                "work/qc.json",
+                "work/primer_thermo.html",
+            ):
+                self.assertTrue((out / name).stat().st_size > 0, name)
+            cfg = json.loads((out / "config.json").read_text())
+            for name in ("primer.bed", "amplicon.bed", "reference.fasta"):
+                self.assertEqual(
+                    cfg[f"{name}.md5"],
+                    hashlib.md5((out / name).read_bytes()).hexdigest(),
+                    name,
+                )
+            qc = json.loads((out / "work" / "qc.json").read_text())
+            self.assertGreater(qc["reference"]["coverage"], 95)
 
     def test_mask_old_sites_excludes_old_reverse_starts(self):
         with tempfile.TemporaryDirectory(dir="tests/integration") as d:
@@ -173,14 +194,18 @@ class TestReplaceModes(unittest.TestCase):
                 mode=ReplaceRunModes.ListAll,
                 mask_old_sites=True,
             )
-            right_starts = [
-                int(line.split("\t")[1])
+            rows = [
+                line.split("\t")
                 for line in (out / "primer.bed").read_text().splitlines()
-                if line and not line.startswith("#") and line.split("\t")[5] == "-"
+                if line and not line.startswith("#")
             ]
+            left_ends = [int(cols[2]) for cols in rows if cols[5] == "+"]
+            right_starts = [int(cols[1]) for cols in rows if cols[5] == "-"]
+            self.assertGreater(len(left_ends), 0)
             self.assertGreater(len(right_starts), 0)
-            masked = set(range(11658, 11686))
-            self.assertEqual(set(right_starts) & masked, set())
+            # 1540b43d_11_LEFT_1 is [10558, 10579), RIGHT_1 is [11658, 11686)
+            self.assertEqual(set(left_ends) & set(range(10558, 10579)), set())
+            self.assertEqual(set(right_starts) & set(range(11658, 11686)), set())
 
     def test_replace_near_3p_end_does_not_keyerror(self):
         cfg = self.config()
@@ -228,6 +253,36 @@ class TestReplaceModes(unittest.TestCase):
             self.assertEqual(
                 set(written.get("background_data", {}).keys()),
                 {str(bg)},
+            )
+
+    def test_replace_warns_and_ignores_background_when_matchdb_off(self):
+        ref_seq = "".join(
+            (SCHEME_DIR / "work" / "reference.fasta").read_text().splitlines()[1:]
+        )
+        with tempfile.TemporaryDirectory(dir="tests/integration") as d:
+            d = pathlib.Path(d)
+            bg = d / "bg.fasta"
+            bg.write_text(f">decoy\n{ref_seq[10500:11500]}\n")
+            out = d / "out"
+            cfg = self.config()
+            cfg.amplicon_size_max = 1200
+            cfg.use_matchdb = False
+            cfg.background_genomes = [str(bg)]
+            replace(
+                config=cfg,
+                primerbed=SCHEME_DIR / "primer.bed",
+                primername="1540b43d_11_RIGHT_1",
+                msapath=SCHEME_DIR / "work" / "reference.fasta",
+                pm=None,
+                output=out,
+                force=True,
+                mode=ReplaceRunModes.ListAll,
+            )
+            written = json.loads((out / "config.json").read_text())
+            self.assertEqual(written["pair_checks"]["MISPRIMING"], 0)
+            self.assertIn(
+                "Background genomes are ignored",
+                (out / "work" / "file.log").read_text(),
             )
 
     def test_chrom_mismatch_is_a_usage_error(self):

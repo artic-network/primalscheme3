@@ -168,5 +168,40 @@ class TestRepairCliOptions(unittest.TestCase):
                 self.assertNotEqual(result.exit_code, 0)
 
 
+class TestCliHelp(unittest.TestCase):
+    COMMANDS = (
+        "scheme-create",
+        "replace-primerpair",
+        "panel-create",
+        "interactions",
+        "mispriming",
+        "repair-mode",
+        "visualise-primer-mismatches",
+        "visualise-primer-dct",
+        "visualise-bedfile",
+    )
+
+    def test_root_help_lists_expected_commands(self):
+        result = CliRunner().invoke(app, ["--help"], env={"COLUMNS": "200"})
+        self.assertEqual(result.exit_code, 0, result.output)
+        plain = ANSI.sub("", result.output)
+        for cmd in self.COMMANDS:
+            with self.subTest(cmd=cmd):
+                self.assertIn(cmd, plain)
+        self.assertNotIn("downsample-existing-scheme", plain)
+
+    def test_all_subcommands_help(self):
+        for cmd in self.COMMANDS:
+            with self.subTest(cmd=cmd):
+                result = CliRunner().invoke(
+                    app, [cmd, "--help"], env={"COLUMNS": "200"}
+                )
+                self.assertEqual(result.exit_code, 0, result.output)
+                if cmd == "mispriming":
+                    plain = ANSI.sub("", result.output)
+                    self.assertIn("ungapped", plain)
+                    self.assertIn("on_target", plain)
+
+
 if __name__ == "__main__":
     unittest.main()

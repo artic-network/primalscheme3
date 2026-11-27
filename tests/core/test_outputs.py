@@ -5,8 +5,11 @@ import pathlib
 import tempfile
 import unittest
 
+import numpy as np
+
 from primalscheme3.core.bedfiles import read_bedlines_to_bedprimerpairs
-from primalscheme3.core.config import Config
+from primalscheme3.core.config import Config, MappingType
+from primalscheme3.core.mapping import generate_reference
 from primalscheme3.core.mismatches import MatchDB
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.multiplex import Multiplex
@@ -16,7 +19,7 @@ from primalscheme3.core.progress_tracker import ProgressManager
 SCHEME_DIR = pathlib.Path("tests/test_data/test_scheme").absolute()
 
 
-def build_multiplex() -> Multiplex:
+def build_multiplex(add_primers: bool = True) -> Multiplex:
     config = Config(**json.loads((SCHEME_DIR / "config.json").read_text()))
     logger = logging.getLogger("test_outputs")
     msa = MSA(
@@ -28,16 +31,19 @@ def build_multiplex() -> Multiplex:
         logger=logger,
     )
     multiplex = Multiplex(config, MatchDB([], [], config), {0: msa})
-    bedprimerpairs, _ = read_bedlines_to_bedprimerpairs(SCHEME_DIR / "primer.bed")
-    for bpp in bedprimerpairs:
-        bpp.msa_index = 0
-        multiplex.add_primer_pair_to_pool(bpp, bpp.pool, 0)
+    if add_primers:
+        bedprimerpairs, _ = read_bedlines_to_bedprimerpairs(SCHEME_DIR / "primer.bed")
+        for bpp in bedprimerpairs:
+            bpp.msa_index = 0
+            multiplex.add_primer_pair_to_pool(bpp, bpp.pool, 0)
     return multiplex
 
 
 class TestWriteOutputs(unittest.TestCase):
     def test_writes_all_outputs(self):
         multiplex = build_multiplex()
+        multiplex.config.primer_scorer_model_sha256 = "deadbeef"
+        orig_array = multiplex._msa_dict[0].array.copy()
         with tempfile.TemporaryDirectory(dir="tests/core") as d:
             out = pathlib.Path(d)
             (out / "work").mkdir()
@@ -48,6 +54,7 @@ class TestWriteOutputs(unittest.TestCase):
                 logging.getLogger("test_outputs"),
                 pm=ProgressManager(),
             )
+            self.assertTrue(np.array_equal(multiplex._msa_dict[0].array, orig_array))
 
             for name in (
                 "primer.bed",
@@ -75,6 +82,42 @@ class TestWriteOutputs(unittest.TestCase):
                     hashlib.md5((out / name).read_bytes()).hexdigest(),
                     name,
                 )
+            self.assertEqual(
+                cfg["primer_scorer_model"], multiplex.config.primer_scorer_model
+            )
+            self.assertEqual(cfg["primer_scorer_model_sha256"], "deadbeef")
+
+    def test_mapping_first_and_invalid_mapping(self):
+        multiplex = build_multiplex()
+        logger = logging.getLogger("test_outputs")
+        with tempfile.TemporaryDirectory(dir="tests/core") as d:
+            out = pathlib.Path(d)
+            (out / "work").mkdir()
+            multiplex.config.mapping = MappingType.FIRST
+            write_outputs(multiplex, out, {}, logger, pm=None)
+            ref_lines = (out / "reference.fasta").read_text().splitlines()
+            self.assertTrue(ref_lines[0].startswith(">"))
+            self.assertEqual(
+                "".join(ref_lines[1:]),
+                generate_reference(multiplex._msa_dict[0].array),
+            )
+
+            out_bad = pathlib.Path(d) / "bad"
+            (out_bad / "work").mkdir(parents=True)
+            multiplex.config.mapping = "invalid"  # type: ignore[assignment]
+            with self.assertRaises(ValueError):
+                write_outputs(multiplex, out_bad, {}, logger, pm=None)
+
+    def test_skips_primer_heatmap_when_msa_has_no_primers(self):
+        multiplex = build_multiplex(add_primers=False)
+        logger = logging.getLogger("test_outputs")
+        with tempfile.TemporaryDirectory(dir="tests/core") as d:
+            out = pathlib.Path(d)
+            (out / "work").mkdir()
+            with self.assertLogs("test_outputs", level="WARNING") as cm:
+                write_outputs(multiplex, out, {}, logger, pm=None)
+            self.assertTrue(any("Skipping Plot!" in m for m in cm.output))
+            self.assertTrue((out / "config.json").is_file())
 
 
 if __name__ == "__main__":

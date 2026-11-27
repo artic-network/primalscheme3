@@ -594,6 +594,18 @@ class TestRepairEdgeCases(unittest.TestCase):
         with self.assertRaises(UsageError):
             run_repair({"not_the_ref": ref, "other": ref}, self.tmp)
 
+    def test_multiple_matching_chroms_raises(self):
+        ref = read_reference()
+        bed = self.tmp / "multi_chrom.bed"
+        bed.write_text(
+            SCHEME_BED.read_text().rstrip()
+            + "\n"
+            + f"OTHER_CHROM\t0\t{len(PASSING)}\tother_1_LEFT_1\t1\t+\t{PASSING}\n"
+            + f"OTHER_CHROM\t300\t322\tother_1_RIGHT_1\t1\t-\t{PASSING}\n"
+        )
+        with self.assertRaisesRegex(UsageError, "Multiple BedFile Chrom names"):
+            run_repair({CHROM: ref, "OTHER_CHROM": ref}, self.tmp, bedfile_path=bed)
+
     def test_log_file_per_run(self):
         # Every run in one process writes its own work/file.log
         ref = read_reference()
