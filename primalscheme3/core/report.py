@@ -118,6 +118,8 @@ def prepare_run_dir(
 
     logger = setup_rich_logger(str(out / "work" / "file.log"))
     report_ignored_config(report, config, logger)
+    for change in config.recorded_changes():
+        logger.debug(f"Config param updated: {change}")
     if pm is None:
         pm = ProgressManager()
     return out, logger, pm

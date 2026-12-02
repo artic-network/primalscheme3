@@ -436,7 +436,7 @@ def build_repaired_bedlines(
 
 
 def repair(
-    config_path: pathlib.Path,
+    config_path: pathlib.Path | None,
     msa_path: pathlib.Path,
     bedfile_path: pathlib.Path,
     output_dir: pathlib.Path,
@@ -465,7 +465,7 @@ def repair(
 
 
 def _repair(
-    config_path: pathlib.Path,
+    config_path: pathlib.Path | None,
     msa_path: pathlib.Path,
     bedfile_path: pathlib.Path,
     output_dir: pathlib.Path,
@@ -475,9 +475,12 @@ def _repair(
     min_base_freq: float | None = None,
     offline_plots: bool = True,
 ) -> None:
-    # Read in the config file
-    with open(config_path) as f:
-        file_cfg = json.load(f)
+    # Read in the config file (or fall back to default Config when omitted)
+    if config_path is not None:
+        with open(config_path) as f:
+            file_cfg = json.load(f)
+    else:
+        file_cfg = {}
 
     msa_data = dict(file_cfg.get("msa_data") or {})
 

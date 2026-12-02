@@ -53,7 +53,13 @@ class ConfigError(UsageError, ValueError):
 
 
 # Renamed options still read from older config.json files
-LEGACY_OPTIONS = {"primer_scorer_model_path": "primer_scorer_model"}
+LEGACY_OPTIONS = {
+    "primer_scorer_model_path": "primer_scorer_model",
+    "minbasefreq": "min_base_freq",
+    "npools": "n_pools",
+    "dimerscore": "dimer_score",
+    "n_cores": "ncores",
+}
 
 # Non-config provenance and output keys written into config.json alongside Config fields
 METADATA_KEYS: frozenset[str] = frozenset(
@@ -178,6 +184,7 @@ class Config(BaseModel):
     )
 
     _ignored_options: list[str] = PrivateAttr(default_factory=list)
+    _config_changes: list[str] = PrivateAttr(default_factory=list)
 
     _primer_size_default_min: ClassVar[int] = PRIMER_SIZE_DEFAULT[0]
     _primer_size_default_max: ClassVar[int] = PRIMER_SIZE_DEFAULT[1]
@@ -244,6 +251,12 @@ class Config(BaseModel):
         """
         return list(self._ignored_options)
 
+    def recorded_changes(self) -> list[str]:
+        """
+        'key: old -> new' entries recorded when loaded from a user config or CLI overrides
+        """
+        return list(self._config_changes)
+
     @classmethod
     def from_json(cls, path: pathlib.Path) -> "Config":
         """Load a Config from a JSON file such as config.json."""
@@ -289,6 +302,18 @@ def config_options(values: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+# Run-specific keys that should not be inherited when repeating a run via --config
+RUN_SPECIFIC_KEYS: frozenset[str] = frozenset(
+    {
+        "output",
+        "force",
+        "version",
+        "input_bedfile",
+        "background_genomes",
+    }
+)
+
+
 def config_changes(file_cfg: dict, config: Config) -> list[str]:
     """
     Returns 'key: old -> new' for each config param that differs from the loaded config file
@@ -299,6 +324,82 @@ def config_changes(file_cfg: dict, config: Config) -> list[str]:
         for key, value in sorted(current.items())
         if file_cfg.get(key) != value
     ]
+
+
+def load_cli_config(
+    config_path: pathlib.Path | None,
+    cli_values: dict[str, Any],
+    *,
+    keep_backgrounds: bool = False,
+) -> tuple[Config, dict[str, Any]]:
+    """
+    Build a Config with priority: CLI overrides > user config.json > defaults.
+
+    Returns (config, raw_file_cfg). Modifications relative to the loaded user
+    config (or default Config when no file is given) are attached to
+    ``config.recorded_changes()`` so ``prepare_run_dir`` logs them to
+    ``work/file.log``.
+    """
+    cli_opts = config_options(cli_values)
+
+    if config_path is None:
+        config = Config(**cli_opts)
+        config._config_changes = config_changes(Config().to_dict(), config)
+        return config, {}
+
+    try:
+        file_cfg = json.loads(pathlib.Path(config_path).read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        raise ConfigError(f"Failed to read config '{config_path}': {exc}") from exc
+    if not isinstance(file_cfg, dict):
+        raise ConfigError(f"Config '{config_path}' must contain a JSON object")
+
+    file_opts, file_ignored = split_options(file_cfg)
+    drop_keys = (
+        RUN_SPECIFIC_KEYS - {"background_genomes"}
+        if keep_backgrounds
+        else RUN_SPECIFIC_KEYS
+    )
+    for key in drop_keys:
+        file_opts.pop(key, None)
+
+    # Recompute derived bounds when a parent knob is explicitly overridden on CLI
+    if "amplicon_size" in cli_opts and cli_opts["amplicon_size"] != file_opts.get(
+        "amplicon_size"
+    ):
+        for derived in (
+            "amplicon_size_min",
+            "amplicon_size_max",
+            "mismatch_product_size",
+        ):
+            if derived not in cli_opts:
+                file_opts.pop(derived, None)
+
+    if "high_gc" in cli_opts and cli_opts["high_gc"] != file_opts.get("high_gc"):
+        for derived in (
+            "primer_size_min",
+            "primer_size_max",
+            "primer_gc_min",
+            "primer_gc_max",
+            "mismatch_kmersize",
+        ):
+            if derived not in cli_opts:
+                file_opts.pop(derived, None)
+
+    if (
+        "use_annealing" in cli_opts
+        and cli_opts["use_annealing"] != file_opts.get("use_annealing")
+        and "primer_annealing_prop" not in cli_opts
+    ):
+        file_opts.pop("primer_annealing_prop", None)
+
+    merged = {**file_opts, **cli_opts}
+    config = Config(**merged)
+    for key in file_ignored:
+        if key not in config._ignored_options:
+            config._ignored_options.append(key)
+    config._config_changes = config_changes(file_cfg, config)
+    return config, file_cfg
 
 
 # All bases allowed in the input MSA

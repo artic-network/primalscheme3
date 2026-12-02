@@ -2,6 +2,7 @@ import copy
 import json
 import pathlib
 import pickle
+import tempfile
 import unittest
 
 from primalscheme3.core.config import (
@@ -11,6 +12,7 @@ from primalscheme3.core.config import (
     MappingType,
     config_changes,
     config_options,
+    load_cli_config,
 )
 from primalscheme3.core.errors import UsageError
 
@@ -244,8 +246,18 @@ class TestValidation(unittest.TestCase):
         self.assertEqual(config.primer_scorer_model, "model.json")
 
     def test_legacy_option(self):
-        config = Config(primer_scorer_model_path="q5_dct_v1")
+        config = Config(
+            primer_scorer_model_path="q5_dct_v1",
+            minbasefreq=0.05,
+            npools=1,
+            dimerscore=-28.0,
+            n_cores=4,
+        )
         self.assertEqual(config.primer_scorer_model, "q5_dct_v1")
+        self.assertEqual(config.min_base_freq, 0.05)
+        self.assertEqual(config.n_pools, 1)
+        self.assertEqual(config.dimer_score, -28.0)
+        self.assertEqual(config.ncores, 4)
         self.assertEqual(config.ignored_kwargs(), [])
 
 
@@ -305,6 +317,174 @@ class TestConfigChanges(unittest.TestCase):
                 f"formamide_conc: unset -> {config.formamide_conc}",
             ],
         )
+
+
+class TestLoadCliConfig(unittest.TestCase):
+    def test_priority_cli_over_user_config_over_defaults(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_path = pathlib.Path(tmp) / "config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "amplicon_size": 600,
+                        "amplicon_size_min": 540,
+                        "amplicon_size_max": 660,
+                        "n_pools": 3,
+                        "minbasefreq": 0.05,
+                        "high_gc": True,
+                        "primer_size_min": 17,
+                        "primer_size_max": 30,
+                        "primer_gc_min": 30,
+                        "primer_gc_max": 67,
+                        "force": True,
+                        "version": "1.0.0",
+                        "output": "/old/output",
+                        "background_genomes": ["/nonexistent/host.fa"],
+                        "editdist_max": 5,
+                    }
+                )
+            )
+
+            cfg, raw = load_cli_config(
+                cfg_path,
+                {
+                    "amplicon_size": 800,
+                    "n_pools": None,
+                    "min_base_freq": None,
+                    "high_gc": False,
+                    "output": pathlib.Path(tmp) / "new_out",
+                },
+            )
+            # CLI wins over user-config
+            self.assertEqual(cfg.amplicon_size, 800)
+            self.assertEqual(cfg.amplicon_size_min, 720)
+            self.assertEqual(cfg.amplicon_size_max, 880)
+            self.assertFalse(cfg.high_gc)
+            self.assertEqual(cfg.primer_size_min, 19)
+            self.assertEqual(cfg.primer_gc_max, 60)
+            # User-config wins over defaults (including legacy option minbasefreq)
+            self.assertEqual(cfg.n_pools, 3)
+            self.assertEqual(cfg.min_base_freq, 0.05)
+            # Run-specific keys are NOT inherited from old config
+            self.assertFalse(cfg.force)
+            self.assertNotEqual(cfg.version, "1.0.0")
+            self.assertEqual(cfg.background_genomes, [])
+            # Unknown key preserved for warning/reporting
+            self.assertEqual(cfg.ignored_kwargs(), ["editdist_max"])
+            # Modifications recorded for logging
+            changes = cfg.recorded_changes()
+            self.assertIn("amplicon_size: 600 -> 800", changes)
+            self.assertIn("high_gc: True -> False", changes)
+            self.assertEqual(raw["n_pools"], 3)
+
+    def test_prepare_run_dir_logs_recorded_changes_to_file_log(self):
+        from primalscheme3.core.report import RunReport, prepare_run_dir
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            cfg_path = tmp_path / "user_config.json"
+            cfg_path.write_text(json.dumps({"amplicon_size": 600, "n_pools": 3}))
+            out_dir = tmp_path / "run_out"
+
+            cfg, _ = load_cli_config(
+                cfg_path,
+                {"amplicon_size": 700, "output": out_dir},
+            )
+            report = RunReport(mode="scheme", version="3.5.0")
+            prepare_run_dir(out_dir, False, cfg, report, None)
+
+            log_text = (out_dir / "work" / "file.log").read_text()
+            self.assertIn("Config param updated: amplicon_size: 600 -> 700", log_text)
+
+    def test_cli_scheme_panel_and_repair_config_flags(self):
+        from unittest.mock import patch
+
+        from typer.testing import CliRunner
+
+        from primalscheme3.cli import app
+        from primalscheme3.panel.panel_classes import PanelRunModes
+
+        runner = CliRunner()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            msa = tmp_path / "msa.fasta"
+            msa.write_text(">ref\nACGT\n")
+            bed = tmp_path / "primer.bed"
+            bed.write_text("ref\t0\t4\t1_LEFT\t1\t+\tACGT\n")
+            cfg_path = tmp_path / "old_config.json"
+            cfg_path.write_text(
+                json.dumps(
+                    {
+                        "amplicon_size": 600,
+                        "n_pools": 3,
+                        "high_gc": True,
+                        "mode": "entropy",
+                        "max_amplicons": 12,
+                    }
+                )
+            )
+
+            with patch("primalscheme3.cli.schemecreate") as mock_sc:
+                res = runner.invoke(
+                    app,
+                    [
+                        "scheme-create",
+                        "--msa",
+                        str(msa),
+                        "--output",
+                        str(tmp_path / "s_out"),
+                        "--config",
+                        str(cfg_path),
+                        "--no-high-gc",
+                    ],
+                )
+                self.assertEqual(res.exit_code, 0, res.output)
+                used_cfg = mock_sc.call_args.kwargs["config"]
+                self.assertEqual(used_cfg.amplicon_size, 600)
+                self.assertEqual(used_cfg.n_pools, 3)
+                self.assertFalse(used_cfg.high_gc)
+                self.assertIn("high_gc: True -> False", used_cfg.recorded_changes())
+
+            with patch("primalscheme3.cli.panelcreate") as mock_pc:
+                res = runner.invoke(
+                    app,
+                    [
+                        "panel-create",
+                        "--msa",
+                        str(msa),
+                        "--output",
+                        str(tmp_path / "p_out"),
+                        "--config",
+                        str(cfg_path),
+                        "--n-pools",
+                        "4",
+                    ],
+                )
+                self.assertEqual(res.exit_code, 0, res.output)
+                self.assertEqual(
+                    mock_pc.call_args.kwargs["mode"], PanelRunModes.ENTROPY
+                )
+                self.assertEqual(mock_pc.call_args.kwargs["max_amplicons"], 12)
+                used_cfg = mock_pc.call_args.kwargs["config"]
+                self.assertEqual(used_cfg.amplicon_size, 600)
+                self.assertEqual(used_cfg.n_pools, 4)
+                self.assertTrue(used_cfg.high_gc)
+
+            with patch("primalscheme3.cli.repair") as mock_rp:
+                res = runner.invoke(
+                    app,
+                    [
+                        "repair-mode",
+                        "--bedfile",
+                        str(bed),
+                        "--msa",
+                        str(msa),
+                        "--output",
+                        str(tmp_path / "r_out"),
+                    ],
+                )
+                self.assertEqual(res.exit_code, 0, res.output)
+                self.assertIsNone(mock_rp.call_args.kwargs["config_path"])
 
 
 if __name__ == "__main__":
