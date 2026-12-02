@@ -22,6 +22,7 @@ from primalscheme3.core.digest_report import (
     untagged,
 )
 from primalscheme3.core.primerscorer import PrimerScorer
+from primalscheme3.core.progress_tracker import ProgressManager
 from primalscheme3.core.seq_functions import primer_edit_dist
 from primalscheme3.core.thermo import THERMO_RESULT, calc_annealing_hetro, thermo_check
 
@@ -393,10 +394,15 @@ def downsample_clouds(
     ps: PrimerScorer,
     plot_outdir: str | None,
     desc: str,
+    progress_manager: ProgressManager | None = None,
+    chrom: str = "",
 ) -> list[DownsampleResult]:
     """Downsample each cloud in turn, plotting it if config.downsample_plot."""
-    return [
-        delta_ct_downsample(
+    if not clouds:
+        return []
+
+    def _run_cloud(cloud: DownsampleCloud, name: str) -> DownsampleResult:
+        return delta_ct_downsample(
             seq_counts=dict(zip(cloud.seqs, cloud.counts, strict=True)),
             config=config,
             ps=ps,
@@ -407,10 +413,27 @@ def downsample_clouds(
             dimers=cloud.dimers,
             fail_tags=cloud.fail_tags,
         )
-        for cloud, name in tqdm.tqdm(
-            zip(clouds, names, strict=True), total=len(clouds), desc=desc
-        )
-    ]
+
+    if progress_manager is None:
+        return [
+            _run_cloud(cloud, name)
+            for cloud, name in tqdm.tqdm(
+                zip(clouds, names, strict=True), total=len(clouds), desc=desc
+            )
+        ]
+
+    pt = progress_manager.create_sub_progress(
+        iter=zip(clouds, names, strict=True),
+        chrom=chrom,
+        process=desc,
+        total=len(clouds),
+        leave=False,
+    )
+    pt.manual_update(n=0, total=len(clouds))
+    results = [_run_cloud(cloud, name) for cloud, name in pt]
+    pt.manual_update(n=len(clouds))
+    pt.close()
+    return results
 
 
 def downsampled_kmer(

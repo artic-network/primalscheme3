@@ -17,7 +17,12 @@ import unittest
 
 from primalscheme3.core.config import Config
 from primalscheme3.core.errors import UsageError
-from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.progress_tracker import (
+    PROCESS_DIGEST,
+    PROCESS_DOWNSAMPLE_FORWARD,
+    PROCESS_DOWNSAMPLE_REVERSE,
+    ProgressManager,
+)
 from primalscheme3.panel.panel_main import PanelRunModes, panelcreate
 from primalscheme3.repair.repair import repair
 from primalscheme3.replace.replace import ReplaceRunModes, replace
@@ -188,6 +193,7 @@ class TestSchemeRun(unittest.TestCase):
 
     def test_progress_processes(self):
         processes = {state["process"] for state in self.states}
+        self.assertIn(PROCESS_DIGEST, processes)
         self.assertIn(GENERATING_PRIMERPAIRS, processes)
         self.assertIn(CREATING_SCHEME, processes)
 
@@ -260,6 +266,44 @@ class TestSchemeRun(unittest.TestCase):
         self.assertEqual(digest["n_usable"] + digest["n_rejected"], digest["n_sites"])
         for row in digest["checks"]:
             self.assertEqual(set(row), {"check", "section", "fails_at", "only_failure"})
+
+
+class TestDownsampleProgress(unittest.TestCase):
+    def test_downsample_emits_digest_and_downsample_progress(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = pathlib.Path(d) / "output"
+            sink = []
+            schemecreate(
+                msa=[MSA],
+                output_dir=out,
+                pm=WebProgressTracker(sink),
+                config=web_config(out, downsample=True, ncores=1),
+                offline_plots=False,
+            )
+            states = [json.loads(state) for state in sink]
+
+        self.assertEqual(
+            {state["chrom"] for state in states}, {MSA.stem, FILE_CREATION}
+        )
+        processes = {state["process"] for state in states}
+        for expected in (
+            PROCESS_DIGEST,
+            PROCESS_DOWNSAMPLE_FORWARD,
+            PROCESS_DOWNSAMPLE_REVERSE,
+            GENERATING_PRIMERPAIRS,
+            CREATING_SCHEME,
+        ):
+            self.assertIn(expected, processes)
+
+        for state in states:
+            if state["total"] is not None:
+                self.assertLessEqual(state["n"], state["total"], state)
+
+        for proc in (PROCESS_DOWNSAMPLE_FORWARD, PROCESS_DOWNSAMPLE_REVERSE):
+            proc_states = [s for s in states if s["process"] == proc]
+            self.assertTrue(proc_states, proc)
+            self.assertGreater(proc_states[-1]["total"], 0, proc)
+            self.assertEqual(proc_states[-1]["n"], proc_states[-1]["total"], proc)
 
 
 class TestProgressManagerSubclass(unittest.TestCase):

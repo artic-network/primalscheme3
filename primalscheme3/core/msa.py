@@ -38,7 +38,13 @@ from primalscheme3.core.errors import (
 from primalscheme3.core.get_window import get_r_window_FAST2
 from primalscheme3.core.mapping import create_mapping, ref_index_to_msa
 from primalscheme3.core.primerscorer import PrimerScorer
-from primalscheme3.core.progress_tracker import PROCESS_PRIMERPAIRS, ProgressManager
+from primalscheme3.core.progress_tracker import (
+    PROCESS_DIGEST,
+    PROCESS_DOWNSAMPLE_FORWARD,
+    PROCESS_DOWNSAMPLE_REVERSE,
+    PROCESS_PRIMERPAIRS,
+    ProgressManager,
+)
 from primalscheme3.core.seq_functions import remove_end_insertion
 from primalscheme3.core.thermo import forms_hairpin
 
@@ -177,6 +183,33 @@ def generate_valid_primerpairs(
 
     checked_pp.sort(key=lambda pp: (pp.fprimer.end, -pp.rprimer.start))
     return checked_pp
+
+
+def _consume_pool_tasks(
+    pool,
+    tasks: list,
+    chunk: int,
+    desc: str,
+    progress_manager: ProgressManager | None,
+    chrom: str,
+) -> list:
+    if not tasks:
+        return []
+    it = pool.imap_unordered(_ds_pool_worker, tasks, chunksize=chunk)
+    if progress_manager is None:
+        return list(tqdm.tqdm(it, total=len(tasks), desc=desc))
+    pt = progress_manager.create_sub_progress(
+        iter=it,
+        chrom=chrom,
+        process=desc,
+        total=len(tasks),
+        leave=False,
+    )
+    pt.manual_update(n=0, total=len(tasks))
+    out = list(pt)
+    pt.manual_update(n=len(tasks))
+    pt.close()
+    return out
 
 
 def without_low_freq(kmer: FKmer | RKmer) -> FKmer | RKmer:
@@ -353,58 +386,85 @@ class MSA:
         if config.downsample:
             rs_thermo = True
 
-        # Always return_all: the statuses say why each failing site fails
-        self.fkmers, self.rkmers, logs = self._digester.digest(
-            findexes=indexes[0],
-            rindexes=indexes[1],
-            thermo_check=rs_thermo,
-            return_all=True,
-            **digest_kwargs(config),
-        )
-        # Log
-        if self.logger:
-            for s in logs:
-                self.logger.debug(s)
-        n_sites = len(self.fkmers) + len(self.rkmers)
-        rejected: list[frozenset[str]] = []
-
-        if not config.downsample:
-            # The sites a normal digest keeps, as a normal digest returns them
-            rejected.extend(
-                site_failures(k) for k in self.fkmers + self.rkmers if not k.passed()
+        digest_pt = None
+        if self.progress_manager is not None:
+            digest_pt = self.progress_manager.create_sub_progress(
+                iter=None, chrom=self.name, process=PROCESS_DIGEST, leave=False
             )
-            self.fkmers = [without_low_freq(k) for k in self.fkmers if k.passed()]
-            self.rkmers = [without_low_freq(k) for k in self.rkmers if k.passed()]
+            digest_pt.manual_update(n=0, total=1)
+
+        rejected: list[frozenset[str]] = []
+        f_clouds = []
+        r_clouds = []
+        model_path = None
+        loaded = None
+        plot_outdir = None
+
+        try:
+            # Always return_all: the statuses say why each failing site fails
+            self.fkmers, self.rkmers, logs = self._digester.digest(
+                findexes=indexes[0],
+                rindexes=indexes[1],
+                thermo_check=rs_thermo,
+                return_all=True,
+                **digest_kwargs(config),
+            )
+            # Log
+            if self.logger:
+                for s in logs:
+                    self.logger.debug(s)
+            n_sites = len(self.fkmers) + len(self.rkmers)
+
+            if not config.downsample:
+                # The sites a normal digest keeps, as a normal digest returns them
+                rejected.extend(
+                    site_failures(k)
+                    for k in self.fkmers + self.rkmers
+                    if not k.passed()
+                )
+                self.fkmers = [without_low_freq(k) for k in self.fkmers if k.passed()]
+                self.rkmers = [without_low_freq(k) for k in self.rkmers if k.passed()]
+            else:
+                model_path = (
+                    os.getenv("PRIMALSCHEME3_PRIMER_SCORER_MODEL")
+                    or config.primer_scorer_model
+                )
+                # Load once here to fail early, and record exactly which model ran
+                loaded = PrimerScorer(model_path)
+                config.primer_scorer_model = str(model_path)
+                config.primer_scorer_model_sha256 = loaded.sha256
+                # Optionally dump a downsample graph SVG per (non-trivial) cloud plus a
+                # downsample_summary.csv (pre -> post counts + coverage prop). Gated by
+                # config.downsample_plot as it is slow and verbose.
+                plot_dir = None
+                if config.downsample_plot:
+                    plot_dir = (
+                        (output_dir or config.output) / "work" / "downsample_plots"
+                    )
+                    os.makedirs(plot_dir, exist_ok=True)
+                plot_outdir = str(plot_dir) if plot_dir is not None else None
+
+                # One cloud per kmer: the sequences a normal digest would consider,
+                # their counts, which fail the Rust checks, and dimer pairs
+                raw_f_clouds = [(k, downsample_cloud(k)) for k in self.fkmers]
+                raw_r_clouds = [(k, downsample_cloud(k)) for k in self.rkmers]
+                rejected.extend(
+                    cloud_failures(k)
+                    for k, c in raw_f_clouds + raw_r_clouds
+                    if c is None
+                )
+                f_clouds = [(k, c) for k, c in raw_f_clouds if c is not None]
+                r_clouds = [(k, c) for k, c in raw_r_clouds if c is not None]
+
+            if digest_pt is not None:
+                digest_pt.manual_update(n=1, total=1, update=True)
+        finally:
+            if digest_pt is not None:
+                digest_pt.close()
 
         # Start the downsample
         if config.downsample:
-            model_path = (
-                os.getenv("PRIMALSCHEME3_PRIMER_SCORER_MODEL")
-                or config.primer_scorer_model
-            )
-            # Load once here to fail early, and record exactly which model ran
-            loaded = PrimerScorer(model_path)
-            config.primer_scorer_model = str(model_path)
-            config.primer_scorer_model_sha256 = loaded.sha256
-            # Optionally dump a downsample graph SVG per (non-trivial) cloud plus a
-            # downsample_summary.csv (pre -> post counts + coverage prop). Gated by
-            # config.downsample_plot as it is slow and verbose.
-            plot_dir = None
-            if config.downsample_plot:
-                plot_dir = (output_dir or config.output) / "work" / "downsample_plots"
-                os.makedirs(plot_dir, exist_ok=True)
-            plot_outdir = str(plot_dir) if plot_dir is not None else None
-
-            # One cloud per kmer: the sequences a normal digest would consider,
-            # their counts, which fail the Rust checks, and dimer pairs
-            f_clouds = [(k, downsample_cloud(k)) for k in self.fkmers]
-            r_clouds = [(k, downsample_cloud(k)) for k in self.rkmers]
-            rejected.extend(
-                cloud_failures(k) for k, c in f_clouds + r_clouds if c is None
-            )
-            f_clouds = [(k, c) for k, c in f_clouds if c is not None]
-            r_clouds = [(k, c) for k, c in r_clouds if c is not None]
-
+            assert loaded is not None
             # Plotting writes SVGs via matplotlib and does not parallelise cleanly,
             # so the plot/debug path stays serial. ncores <= 1 also runs serially.
             if config.downsample_plot or config.ncores <= 1:
@@ -414,7 +474,9 @@ class MSA:
                     config,
                     loaded,
                     plot_outdir,
-                    "downsampling FPrimers",
+                    PROCESS_DOWNSAMPLE_FORWARD,
+                    progress_manager=self.progress_manager,
+                    chrom=self.name,
                 )
                 r_res = downsample_clouds(
                     [c for _, c in r_clouds],
@@ -422,7 +484,9 @@ class MSA:
                     config,
                     loaded,
                     plot_outdir,
-                    "downsampling RPrimers",
+                    PROCESS_DOWNSAMPLE_REVERSE,
+                    progress_manager=self.progress_manager,
+                    chrom=self.name,
                 )
             else:
                 from multiprocessing import Pool
@@ -435,23 +499,21 @@ class MSA:
                     initializer=_ds_pool_init,
                     initargs=(model_path, config),
                 ) as pool:
-                    f_out = list(
-                        tqdm.tqdm(
-                            pool.imap_unordered(
-                                _ds_pool_worker, f_tasks, chunksize=chunk
-                            ),
-                            total=len(f_tasks),
-                            desc="downsampling FPrimers",
-                        )
+                    f_out = _consume_pool_tasks(
+                        pool,
+                        f_tasks,
+                        chunk,
+                        PROCESS_DOWNSAMPLE_FORWARD,
+                        self.progress_manager,
+                        self.name,
                     )
-                    r_out = list(
-                        tqdm.tqdm(
-                            pool.imap_unordered(
-                                _ds_pool_worker, r_tasks, chunksize=chunk
-                            ),
-                            total=len(r_tasks),
-                            desc="downsampling RPrimers",
-                        )
+                    r_out = _consume_pool_tasks(
+                        pool,
+                        r_tasks,
+                        chunk,
+                        PROCESS_DOWNSAMPLE_REVERSE,
+                        self.progress_manager,
+                        self.name,
                     )
                 f_res = [kept for _, kept in sorted(f_out, key=lambda x: x[0])]
                 r_res = [kept for _, kept in sorted(r_out, key=lambda x: x[0])]

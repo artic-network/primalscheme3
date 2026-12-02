@@ -10,7 +10,12 @@ from primalscheme3.core import downsample as ds
 from primalscheme3.core.config import Config
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.primerscorer import PrimerScorer
-from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.progress_tracker import (
+    PROCESS_DIGEST,
+    PROCESS_DOWNSAMPLE_FORWARD,
+    PROCESS_DOWNSAMPLE_REVERSE,
+    ProgressManager,
+)
 from primalscheme3.core.seq_functions import primer_edit_dist
 from primalscheme3.models import DEFAULT_MODEL
 
@@ -898,3 +903,40 @@ class TestDimerAwareSelection(unittest.TestCase):
             with open(pathlib.Path(d) / "downsample_summary.csv") as fh:
                 rows = list(csv.DictReader(fh))
         self.assertEqual(rows[0]["passed"], "False")
+
+
+class _RecordingProgressManager(ProgressManager):
+    def __init__(self):
+        super().__init__()
+        self.events: list[tuple[str | None, str | None, int | None, int | None]] = []
+
+    def signal(self):
+        self.events.append((self.chrom(), self.process(), self.n(), self.total()))
+
+
+class TestMSADownsampleProgress(unittest.TestCase):
+    msa_path = pathlib.Path("tests/core/test_mismatch.fasta")
+
+    def test_digest_rs_reports_progress_serial_and_parallel(self):
+        for ncores in (1, 2):
+            with self.subTest(ncores=ncores):
+                pm = _RecordingProgressManager()
+                config = Config(downsample=True, ncores=ncores)
+                msa = MSA("test_chrom", self.msa_path, 0, pm, config)
+                msa.digest_rs(config=config)
+
+                processes = {proc for _, proc, _, _ in pm.events}
+                self.assertIn(PROCESS_DIGEST, processes)
+                self.assertIn(PROCESS_DOWNSAMPLE_FORWARD, processes)
+                self.assertIn(PROCESS_DOWNSAMPLE_REVERSE, processes)
+                for chrom, _, n, total in pm.events:
+                    self.assertEqual(chrom, "test_chrom")
+                    if total is not None:
+                        self.assertLessEqual(n, total)
+
+    def test_digest_rs_with_none_progress_manager(self):
+        config = Config(downsample=True, ncores=1)
+        msa = MSA("test_chrom", self.msa_path, 0, None, config)
+        msa.digest_rs(config=config)
+        self.assertTrue(msa.fkmers)
+        self.assertTrue(msa.rkmers)

@@ -75,11 +75,14 @@ class MyProgress(ProgressManager):
 
 | `chrom` | `process` | `n` / `total` | `count` |
 |---|---|---|---|
+| MSA name (the file's stem) | `Digesting alignment` | 0 / 1 -> 1 / 1 | - |
+| MSA name (only when downsampling) | `Downsampling forward primers` | forward clouds processed | - |
+| MSA name (only when downsampling) | `Downsampling reverse primers` | reverse clouds processed | - |
 | MSA name (the file's stem) | `Generating primer pairs` | forward primer sites tried | primer pairs so far |
 | MSA name | `Creating Scheme` | position reached / MSA columns | coverage (%) |
 | `file creation` | `Creating output files` | output steps | - |
 
-These strings are the constants `PROCESS_PRIMERPAIRS`, `PROCESS_SCHEME`, `PROCESS_OUTPUTS` and `CHROM_FILE_CREATION` in `primalscheme3.core.progress_tracker`. All accessors return `None` before the first stage starts.
+These strings are the constants `PROCESS_DIGEST`, `PROCESS_DOWNSAMPLE_FORWARD`, `PROCESS_DOWNSAMPLE_REVERSE`, `PROCESS_PRIMERPAIRS`, `PROCESS_SCHEME`, `PROCESS_OUTPUTS` and `CHROM_FILE_CREATION` in `primalscheme3.core.progress_tracker`. All accessors return `None` before the first stage starts.
 
 ## Output files
 
