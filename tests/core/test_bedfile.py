@@ -1,12 +1,17 @@
 import hashlib
+import logging
 import pathlib
+import tempfile
 import unittest
 
 from primalschemers import FKmer, RKmer  # type: ignore
 
 from primalscheme3.core.bedfiles import (
     read_bedlines_to_bedprimerpairs,
+    read_in_extra_primers,
 )
+from primalscheme3.core.config import Config
+from primalscheme3.core.errors import UsageError
 
 
 class Test_ReadInBedFile(unittest.TestCase):
@@ -107,6 +112,17 @@ class Test_ReadInBedFile(unittest.TestCase):
             rkmer.to_bed(chrom=chrom, amplicon_prefix=amplicon_prefix, pool=pool),
             f"{chrom}\t20\t28\t{amplicon_prefix}_RIGHT_1\t{pool}\t-\tCGATCGAC\n",
         )
+
+    def test_read_in_extra_primers_pool_overflow_raises_usage_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bed = pathlib.Path(tmp) / "extra.bed"
+            bed.write_text(
+                "chr1\t10\t30\textra_1_LEFT_1\t4\t+\tACGTACGTACGTACGTACGT\n"
+                "chr1\t200\t220\textra_1_RIGHT_1\t4\t-\tTGCATGCATGCATGCATGCA\n"
+            )
+            cfg = Config(n_pools=2)
+            with self.assertRaises(UsageError):
+                read_in_extra_primers(bed, cfg, logging.getLogger("test_bedfile"))
 
 
 if __name__ == "__main__":

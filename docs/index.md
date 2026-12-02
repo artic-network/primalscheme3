@@ -60,6 +60,18 @@ primalscheme3 scheme-create --msa example.fasta --output example_out --amplicon-
 
 This will create a titling scheme using 400bp amplicons in 2 pool.
 
+Primer pairs that would amplify an off-target product are rejected. Add `--background host.fasta` to also screen against genomes outside the MSA, such as the host. See [Mispriming](mispriming.md) for how this works.
+
+For diverse targets, `--downsample` (experimental) reduces each degenerate primer cloud to the primers needed to cover the genomes. See [Downsampling](downsampling.md).
+
+To repeat a previous run with the same settings (optionally overriding individual flags), pass `--config old_run/config.json`:
+
+```bash
+primalscheme3 scheme-create --msa new_msa.fasta --output new_out --config old_run/config.json --amplicon-size 600
+```
+
+Priority is always **CLI flags > `--config` file > defaults**, and every modified parameter is recorded in `work/file.log` (`Config param updated: ...`).
+
 
 ### Output files
 

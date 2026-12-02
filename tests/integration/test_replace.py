@@ -29,10 +29,10 @@ class TestRepairMode(unittest.TestCase):
         ) as tempdir:
             tempdir_path = pathlib.Path(tempdir)
 
-            self.config.amplicon_size_max = 900
+            self.config.amplicon_size_max = 1200
 
             # Run the program
-            replace(
+            report = replace(
                 config=self.config,
                 primerbed=self.input_bedfile,
                 primername="1540b43d_11_RIGHT_1",
@@ -42,6 +42,10 @@ class TestRepairMode(unittest.TestCase):
                 force=True,
                 mode=ReplaceRunModes.AddBest,
             )
+            self.assertEqual(report.status, "success")
+            self.assertEqual(report.mode, "replace")
+            self.assertIn("OK", report.pair_checks)
+            self.assertTrue((tempdir_path / "work" / "report.json").exists())
 
             # Read in the output primerbed file
             out_primer_bed = tempdir_path / "primer.bed"

@@ -8,7 +8,7 @@ There are two main run modes for panels creation.
 
 - `entropy`: Selects regions with the highest entropy
 
-- `region-only`: Selects regions specified in a `.bed` file. See [region-only](###region-only)
+- `region-only`: Selects regions specified in a `.bed` file. See [region-only](#region-only)
 
 ### entropy
 

@@ -1,28 +1,30 @@
 # Core imports
 import hashlib
-import json
 
 # General import
 import pathlib
 import shutil
-import sys
-
-import dnaio
-from click import UsageError
 
 # version import
 from primalscheme3.core.bedfiles import read_in_extra_primers
-from primalscheme3.core.config import Config, MappingType
-from primalscheme3.core.create_report_data import generate_all_plotdata
-from primalscheme3.core.create_reports import generate_all_plots_html
-from primalscheme3.core.logger import setup_rich_logger
-from primalscheme3.core.mapping import generate_consensus, generate_reference
-from primalscheme3.core.mismatches import MatchDB
-from primalscheme3.core.primer_visual import (
-    plot_primer_thermo_profile_html,
-    primer_mismatch_heatmap,
-)
+from primalscheme3.core.config import Config
+from primalscheme3.core.errors import UsageError
+from primalscheme3.core.mismatches import background_checksums
+from primalscheme3.core.outputs import write_outputs
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.regions import Region, RegionParser, read_region_bedfile
+from primalscheme3.core.report import (
+    NO_KMERS,
+    NO_PRIMERPAIRS,
+    REGION_NOT_COVERED,
+    REGION_NOT_MAPPED,
+    RunReport,
+    create_matchdb,
+    prepare_run_dir,
+    report_msa_digest,
+    report_multiplex,
+    run_lifecycle,
+)
 
 # Module imports
 from primalscheme3.panel.panel_classes import (
@@ -30,8 +32,6 @@ from primalscheme3.panel.panel_classes import (
     PanelMSA,
     PanelReturn,
     PanelRunModes,
-    Region,
-    RegionParser,
 )
 
 
@@ -40,22 +40,6 @@ def mean_gc_diff(seqs: list[str] | set[str], target_gc=0.5) -> float:
     for seq in seqs:
         gc_diff.append(abs(target_gc - ((seq.count("G") + seq.count("C")) / len(seq))))
     return sum(gc_diff) / len(seqs)
-
-
-def read_region_bedfile(path) -> list[list[str]]:
-    """
-    Bedfiles need to be in the format:
-    chrom start end name score
-    """
-    ## If bedfile given, parse it:
-    bed_lines = []
-    with open(path) as bedfile:
-        for line in bedfile.readlines():
-            line = line.strip()
-            if not line or line.startswith("#"):  # Skip empty lines and header lines
-                continue
-            bed_lines.append(line.split("\t"))
-    return bed_lines
 
 
 def panelcreate(
@@ -71,9 +55,46 @@ def panelcreate(
     max_amplicons_msa: int | None = None,
     max_amplicons_region_group: int | None = None,
     offline_plots: bool = True,
-):
+) -> RunReport:
+    """
+    Creates a panel. Returns the run's report, which is also written to
+    work/report.json, on failure too.
+    """
+    with run_lifecycle("panel", output_dir) as report:
+        _panelcreate(
+            msa,
+            output_dir,
+            config,
+            pm,
+            force,
+            input_bedfile,
+            region_bedfile,
+            mode,
+            max_amplicons,
+            max_amplicons_msa,
+            max_amplicons_region_group,
+            offline_plots,
+            report,
+        )
+    return report
+
+
+def _panelcreate(
+    msa: list[pathlib.Path],
+    output_dir: pathlib.Path,
+    config: Config,
+    pm: ProgressManager | None,
+    force: bool,
+    input_bedfile: pathlib.Path | None,
+    region_bedfile: pathlib.Path | None,
+    mode: PanelRunModes,
+    max_amplicons: int | None,
+    max_amplicons_msa: int | None,
+    max_amplicons_region_group: int | None,
+    offline_plots: bool,
+    report: RunReport,
+) -> None:
     ARG_MSA = msa
-    OUTPUT_DIR = pathlib.Path(output_dir).absolute()
 
     # Config Dicts
     config_dict = config.to_dict()
@@ -88,16 +109,7 @@ def panelcreate(
             "region-only mode requires a region bedfile. Provide with --region-bedfile"
         )
 
-    # See if the output dir already exists
-    if OUTPUT_DIR.is_dir() and not force:
-        raise UsageError(f"{OUTPUT_DIR} already exists, please use --force to override")
-
-    # Create the output dir and a work subdir
-    pathlib.Path.mkdir(OUTPUT_DIR, exist_ok=True)
-    pathlib.Path.mkdir(OUTPUT_DIR / "work", exist_ok=True)
-
-    ## Set up the logger
-    logger = setup_rich_logger(str(OUTPUT_DIR / "work" / "file.log"))
+    OUTPUT_DIR, logger, pm = prepare_run_dir(output_dir, force, config, report, pm)
 
     # Check
     if mode != PanelRunModes.REGION_ONLY and max_amplicons_region_group is not None:
@@ -106,20 +118,9 @@ def panelcreate(
         )
         max_amplicons_region_group = None
 
-    ## Set up the progress manager
-    if pm is None:
-        pm = ProgressManager()
-
     # Create the mismatch db
-    logger.info(
-        "Creating the Mismatch Database",
-    )
-    mismatch_db = MatchDB(
-        OUTPUT_DIR / "work/mismatch",
-        [str(x) for x in ARG_MSA] if config.use_matchdb else [],
-        config,
-    )
-    logger.info(mismatch_db.describe())
+    logger.info("Creating the Mismatch Database")
+    mismatch_db = create_matchdb([str(x) for x in ARG_MSA], config, logger, report)
 
     regions_mapping: dict[Region, str | None] | None = None
     # Read in the region_bedfile if given
@@ -210,22 +211,26 @@ def panelcreate(
             f"Regions mapped: ([green]{mapped_regions}[/green]). Regions not mapped: ({unmapped_regions})",
         )
         if unmapped_regions > 0:
-            logger.warning(
-                f"Regions not mapped: {set([x.chromname for x, y in regions_mapping.items() if y is None])}"
+            unmapped_chroms = sorted(
+                {x.chromname for x, y in regions_mapping.items() if y is None}
+            )
+            logger.warning(f"Regions not mapped: {set(unmapped_chroms)}")
+            report.add_message(
+                "warning",
+                REGION_NOT_MAPPED,
+                f"{unmapped_regions} regions use chrom names not in the input genomes: {', '.join(unmapped_chroms)}",
             )
         if mapped_regions == 0:
-            logger.critical(
-                f"No regions mapped. Input genomes use chrom names ({', '.join(x._chrom_name for x in msa_dict.values())}). Regions use chrom names ({', '.join(set(x.chromname for x in regions_mapping.keys()))})"
+            raise UsageError(
+                f"No regions mapped. Input genomes use chrom names ({', '.join(x._chrom_name for x in msa_dict.values())}). Regions use chrom names ({', '.join(sorted(set(x.chromname for x in regions_mapping.keys())))})"
             )
-            sys.exit(1)
 
         # Check all genomes have regions
         for msa_obj in msa_dict.values():
             if msa_obj._chrom_name not in regions_mapping.values():  # type: ignore
-                logger.critical(
+                raise UsageError(
                     f"Provided genome ({msa_obj._chrom_name}) has no regions. Please remove genome or add regions"
                 )
-                sys.exit(1)
 
     # Start the digestion loop
     for _msa_index, msa_obj in msa_dict.items():
@@ -266,22 +271,25 @@ def panelcreate(
                 msa_obj.digest_rs(
                     config=config,
                     indexes=(findexes, rindexes),  # type: ignore
+                    output_dir=OUTPUT_DIR,
                 )
             case _:
                 msa_obj.digest_rs(
                     config=config,
                     indexes=None,
+                    output_dir=OUTPUT_DIR,
                 )
 
-        # Log the digestion
-        logger.info(
-            f"[blue]{msa_obj._chrom_name}[/blue]: digested to "
-            f"[green]{len(msa_obj.fkmers)}[/green] FKmers and "
-            f"[green]{len(msa_obj.rkmers)}[/green] RKmers"
-        )
         if len(msa_obj.fkmers) == 0 or len(msa_obj.rkmers) == 0:
             logger.critical(
                 f"No valid FKmers or RKmers found for [blue]{msa_obj._chrom_name}[/blue]"
+            )
+            report_msa_digest(report, msa_obj)
+            report.add_message(
+                "error",
+                NO_KMERS,
+                f"No usable primer sites found for {msa_obj._chrom_name}",
+                chrom=msa_obj.name,
             )
             continue
 
@@ -295,9 +303,16 @@ def panelcreate(
             f"[blue]{msa_obj._chrom_name}[/blue]: Generated "
             f"[green]{len(msa_obj.primerpairs)}[/green] possible amplicons"
         )
+        report_msa_digest(report, msa_obj)
         if len(msa_obj.primerpairs) == 0:
             logger.critical(
                 f"No valid primers found for [blue]{msa_obj._chrom_name}[/blue]"
+            )
+            report.add_message(
+                "error",
+                NO_PRIMERPAIRS,
+                f"No primer pairs could be made for {msa_obj._chrom_name}",
+                chrom=msa_obj.name,
             )
 
         match mode:
@@ -333,6 +348,15 @@ def panelcreate(
 
     # Create a dict to store how many amplicons have been added to each msa
     msa_index_to_amplicon_count = {k: 0 for k in msa_data.keys()}
+
+    # Screen every candidate primer's 3' end against the references once
+    n_screened = mismatch_db.prescreen_msas(
+        msa_dict, bedprimerpairs if input_bedfile is not None else ()
+    )  # type: ignore
+    logger.info(f"Screened {n_screened:,} primer 3' ends for mispriming")
+    for ref_name, n_sites in mismatch_db.site_counts():
+        logger.debug(f"{ref_name}: {n_sites:,} binding sites")
+    config_dict["background_data"] = background_checksums(config.background_genomes)
 
     # Create the panel object
     panel: Panel = Panel(msa_dict, config=config, matchdb=mismatch_db, logger=logger)
@@ -390,7 +414,6 @@ def panelcreate(
                 ):
                     panel._is_msa_index_finished[added_pp.msa_index] = True
 
-                chrom_name = msa_index_to_name[added_pp.msa_index]
                 continue
             case PanelReturn.NO_PRIMERPAIRS_IN_MSA:
                 logger.debug("Skipping MSA")
@@ -408,21 +431,31 @@ def panelcreate(
             f"[blue]{msa_index_to_name.get(msa_index)}[/blue]: [green]{amplicon_count}[/green] amplicons",
         )
 
-    region_to_coverage = {}
     # If region bedfile given, check that all regions have been covered
     if region_bedfile is not None:
+        region_reports = []
         for msa_obj in panel._msa_dict.values():
             assert msa_obj.regions is not None
             for region in msa_obj.regions:
-                # Skip if region is in a group
-                if region.group is not None:
-                    continue
-
                 region_coverage = panel._coverage[msa_obj.msa_index][
                     region.start : region.stop
                 ]
                 region_mean_coverage = region_coverage.mean()
-                percent = round(region_mean_coverage * 100, 2)
+                percent = round(float(region_mean_coverage) * 100, 2)
+                region_reports.append(
+                    {
+                        "chrom": msa_obj.name,
+                        "chromname": msa_obj._chrom_name,
+                        "name": region.name,
+                        "group": region.group,
+                        "start": region.start,
+                        "stop": region.stop,
+                        "coverage": percent,
+                    }
+                )
+                # Only some of a group's regions need covering
+                if region.group is not None:
+                    continue
 
                 log_percent_col = "yellow" if percent < 100 else "green"
                 logger.info(
@@ -430,104 +463,37 @@ def panelcreate(
                     f"{region.start}:{region.stop} "
                     f"[{log_percent_col}]{percent}%[/{log_percent_col}] covered",
                 )
-                region_to_coverage[region] = region_mean_coverage
+                if percent < 100:
+                    report.add_message(
+                        "warning",
+                        REGION_NOT_COVERED,
+                        f"Region {region.name} ({region.start}:{region.stop}) is {percent}% covered",
+                        chrom=msa_obj.name,
+                    )
+        report.regions = region_reports
+
+    for table in panel.check_tables():
+        logger.info(table)
+    config_dict["pair_checks"] = panel.check_summary()
+    report_multiplex(report, panel)
 
     logger.info(
         "Writing outputs...",
     )
-    # Write primer bed file
-    with open(OUTPUT_DIR / "primer.bed", "w") as outfile:
-        primer_bed_str = panel.to_bed()
-        outfile.write(primer_bed_str)
-
-    # Write amplicon bed file
-    with open(OUTPUT_DIR / "amplicon.bed", "w") as outfile:
-        amp_bed_str = panel.to_amplicons(trim_primers=False)
-        outfile.write(amp_bed_str)
-    with open(OUTPUT_DIR / "primertrim.amplicon.bed", "w") as outfile:
-        outfile.write(panel.to_amplicons(trim_primers=True))
-
-    # Write all the consensus sequences to a single file
-    # Write all the consensus sequences to a single file
-    with dnaio.FastaWriter(
-        OUTPUT_DIR / "reference.fasta", line_length=60
-    ) as reference_outfile:
-        for msa_obj in msa_dict.values():
-            if config.mapping == MappingType.FIRST:
-                seq_str = generate_reference(msa_obj.array)
-            elif config.mapping == MappingType.CONSENSUS:
-                seq_str = generate_consensus(msa_obj.array)
-            else:
-                raise ValueError("Mapping must be 'first' or 'consensus'")
-
-            reference_outfile.write(
-                dnaio.SequenceRecord(name=msa_obj._chrom_name, sequence=seq_str)
-            )
-
-    # Generate all the hashes
-    ## Generate the bedfile hash, and add it into the config
-    primer_md5 = hashlib.md5("\n".join(primer_bed_str).encode()).hexdigest()
-    config_dict["primer.bed.md5"] = primer_md5
-
-    ## Generate the amplicon hash, and add it into the config
-    amp_md5 = hashlib.md5(amp_bed_str.encode()).hexdigest()
-    config_dict["amplicon.bed.md5"] = amp_md5
-
-    ## Read in the reference file and generate the hash
-    with open(OUTPUT_DIR / "reference.fasta") as reference_outfile:
-        ref_md5 = hashlib.md5(reference_outfile.read().encode()).hexdigest()
-    config_dict["reference.fasta.md5"] = ref_md5
-
-    # Write the config dict to file
-    # Add the bedfile to the cfg
-    config_dict["region_bedfile"] = str(region_bedfile)
-    config_dict["input_bedfile"] = str(input_bedfile)
-    # Set during downsampling, after config_dict was taken
-    config_dict["primer_scorer_model"] = config.primer_scorer_model
-    config_dict["primer_scorer_model_sha256"] = config.primer_scorer_model_sha256
-    with open(OUTPUT_DIR / "config.json", "w") as outfile:
-        outfile.write(json.dumps(config_dict, sort_keys=True))
-
-    ## DO THIS LAST AS THIS CAN TAKE A LONG TIME
-
-    # Create primer thermo profiles
-    with open(OUTPUT_DIR / "work" / "primer_thermo.html", "w") as outfile:
-        outfile.write(
-            plot_primer_thermo_profile_html(
-                OUTPUT_DIR / "primer.bed",
-                config,
-                offline_plots=offline_plots,
-            )
-        )
-
-    # Writing plot data
-    plot_data = generate_all_plotdata(
-        list(msa_dict.values()),
-        OUTPUT_DIR / "work",
-        last_pp_added=panel._last_pp_added,
+    config_dict["region_bedfile"] = (
+        str(region_bedfile) if region_bedfile is not None else None
     )
-
-    # Write the plot
-    with open(OUTPUT_DIR / "plot.html", "w") as outfile:
-        outfile.write(
-            generate_all_plots_html(plot_data, OUTPUT_DIR, offline_plots=offline_plots)
-        )
-
-    with open(OUTPUT_DIR / "primer.html", "w") as outfile:
-        for i, msa_obj in enumerate(msa_dict.values()):
-            try:
-                outfile.write(
-                    primer_mismatch_heatmap(
-                        array=msa_obj.array,
-                        seqdict=msa_obj._seq_dict,
-                        bedfile=OUTPUT_DIR / "primer.bed",
-                        offline_plots=True if offline_plots and i == 0 else False,
-                        mapping=config.mapping,
-                    )
-                )
-            except UsageError:
-                logger.warning(
-                    f"No Primers found for {msa_obj._chrom_name}. Skipping Plot!"
-                )
+    config_dict["input_bedfile"] = (
+        str(input_bedfile) if input_bedfile is not None else None
+    )
+    write_outputs(
+        panel,
+        OUTPUT_DIR,
+        config_dict,
+        logger,
+        offline_plots=offline_plots,
+        regions=list(regions_mapping) if regions_mapping is not None else None,
+        pm=pm,
+    )
 
     logger.info("Completed Successfully")

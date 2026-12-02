@@ -1,3 +1,5 @@
+import hashlib
+import json
 import pathlib
 import tempfile
 import unittest
@@ -56,6 +58,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_schemecreate_downsample_records_model(self):
         import json
@@ -112,6 +119,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_schemecreate_first_input_bed(self):
         with tempfile.TemporaryDirectory(
@@ -139,6 +151,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_schemecreate_first_backtrack(self):
         with tempfile.TemporaryDirectory(
@@ -166,6 +183,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_schemecreate_consensus(self):
         with tempfile.TemporaryDirectory(
@@ -192,6 +214,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_panelcreate_consensus_entropy(self):
         with tempfile.TemporaryDirectory(
@@ -218,6 +245,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_panelcreate_consensus_equal(self):
         with tempfile.TemporaryDirectory(
@@ -244,6 +276,11 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )
 
     def test_panelcreate_first_region_only(self):
         with tempfile.TemporaryDirectory(
@@ -271,3 +308,8 @@ class TestMain(unittest.TestCase):
             self.check_file(tempdir_path / "plot.html")
             self.check_file(tempdir_path / "primer.html")
             self.check_file(tempdir_path / "config.json")
+            cfg = json.loads((tempdir_path / "config.json").read_text())
+            self.assertEqual(
+                cfg["primer.bed.md5"],
+                hashlib.md5((tempdir_path / "primer.bed").read_bytes()).hexdigest(),
+            )

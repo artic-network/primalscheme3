@@ -1,6 +1,7 @@
 import gzip
 import json
 import pathlib
+from collections.abc import Sequence
 from itertools import groupby
 from operator import itemgetter
 
@@ -12,9 +13,6 @@ from primalscheme3.core.classes import PrimerPair
 # Module imports
 from primalscheme3.core.msa import MSA
 from primalscheme3.core.seq_functions import entropy_score_array
-
-# Panel imports
-from primalscheme3.panel.panel_classes import PanelMSA
 
 # Plot format
 # plot1: scheme coverage plot. Can be parsed from the bedfile
@@ -115,7 +113,7 @@ def generate_uncovered_data(length, primerpairs: list[PrimerPair]) -> dict[int, 
     return data
 
 
-def generate_genome_gc_data(msa: MSA | PanelMSA, kmersize: int) -> dict[int, float]:
+def generate_genome_gc_data(msa: MSA, kmersize: int) -> dict[int, float]:
     """Creates a dict of the genome GC% with key as position and value as GC%"""
     gc_data = dict()
     for index, gc in calc_gc(msa.array, kmersize):
@@ -123,7 +121,7 @@ def generate_genome_gc_data(msa: MSA | PanelMSA, kmersize: int) -> dict[int, flo
     return gc_data
 
 
-def generate_genome_occupancy_data(msa: MSA | PanelMSA) -> dict[int, float]:
+def generate_genome_occupancy_data(msa: MSA) -> dict[int, float]:
     """Creates a dict of the genome occupancy with key as position and value as occupancy"""
     occupancy_data = dict()
     for x, y in calc_occupancy(msa.array):
@@ -131,7 +129,7 @@ def generate_genome_occupancy_data(msa: MSA | PanelMSA) -> dict[int, float]:
     return occupancy_data
 
 
-def generate_genome_entropy_data(msa: MSA | PanelMSA) -> dict[int, float]:
+def generate_genome_entropy_data(msa: MSA) -> dict[int, float]:
     """Creates a dict of the genome entropy with key as position and value as entropy"""
     results = []
     entropy_data = dict()
@@ -151,7 +149,7 @@ def generate_genome_entropy_data(msa: MSA | PanelMSA) -> dict[int, float]:
     return entropy_data
 
 
-def generate_thermo_pass_primer_data(msa: MSA | PanelMSA) -> dict[int, str]:
+def generate_thermo_pass_primer_data(msa: MSA) -> dict[int, str]:
     primer_data = dict()
 
     fprimer_data = dict()
@@ -188,11 +186,8 @@ def generate_amplicon_data(
     return amplicon_data
 
 
-def generate_region_data(msa: MSA | PanelMSA) -> list | None:
-    try:
-        regions = msa.regions  # type: ignore
-    except AttributeError:
-        return None
+def generate_region_data(msa: MSA) -> list | None:
+    regions = getattr(msa, "regions", None)
 
     if not regions:
         return None
@@ -217,7 +212,7 @@ def generate_region_data(msa: MSA | PanelMSA) -> list | None:
     return all_data
 
 
-def generate_data(msa: MSA | PanelMSA, last_pp_added: list[PrimerPair]) -> dict:
+def generate_data(msa: MSA, last_pp_added: list[PrimerPair]) -> dict:
     """
     Generate all the plot data for a single MSA
     :param msa: MSA object
@@ -262,7 +257,7 @@ def generate_data(msa: MSA | PanelMSA, last_pp_added: list[PrimerPair]) -> dict:
 
 
 def generate_all_plotdata(
-    msas: list[MSA] | list[PanelMSA],
+    msas: Sequence[MSA],
     output_path: pathlib.Path,
     last_pp_added: list[PrimerPair],
 ) -> dict:

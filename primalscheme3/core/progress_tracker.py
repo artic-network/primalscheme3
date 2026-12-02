@@ -2,6 +2,14 @@ from collections.abc import Iterator
 
 from tqdm import tqdm
 
+CHROM_FILE_CREATION = "file creation"
+PROCESS_DIGEST = "Digesting alignment"
+PROCESS_DOWNSAMPLE_FORWARD = "Downsampling forward primers"
+PROCESS_DOWNSAMPLE_REVERSE = "Downsampling reverse primers"
+PROCESS_PRIMERPAIRS = "Generating primer pairs"
+PROCESS_SCHEME = "Creating Scheme"
+PROCESS_OUTPUTS = "Creating output files"
+
 
 class ProgressTracker(tqdm):
     def __init__(self, parent, process, iterable, chrom, count=0, *args, **kwargs):
@@ -42,7 +50,9 @@ class ProgressTracker(tqdm):
             self.count = count
 
         if update:
-            self.update(self.n - old_n)
+            step = self.n - old_n
+            self.n = old_n
+            self.update(step)
 
         if flush:
             self.refresh()
@@ -50,7 +60,8 @@ class ProgressTracker(tqdm):
 
 
 class ProgressManager:
-    _subprocess: None | ProgressTracker
+    _subprocess: None | ProgressTracker = None
+    _status = None
 
     def signal(self):
         pass
