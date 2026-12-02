@@ -1,0 +1,897 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+      
+      
+        <link rel="canonical" href="https://chrisgkent.github.io/primalscheme3/library/">
+      
+      
+        <link rel="prev" href="../downsampling/">
+      
+      
+        <link rel="next" href="../mispriming/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.8.2">
+    
+    
+      
+        <title>Using primalscheme3 as a library - PrimalScheme3</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.57a0d79d.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    <body dir="ltr">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#using-primalscheme3-as-a-library" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="PrimalScheme3" class="md-header__button md-logo" aria-label="PrimalScheme3" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            PrimalScheme3
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Using primalscheme3 as a library
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/ChrisgKent/primalscheme3" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+
+<nav class="md-nav md-nav--primary" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="PrimalScheme3" class="md-nav__button md-logo" aria-label="PrimalScheme3" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    PrimalScheme3
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/ChrisgKent/primalscheme3" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href=".." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Introduction
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../downsampling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Downsampling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using primalscheme3 as a library
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using primalscheme3 as a library
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#running-a-scheme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running a scheme
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#config" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Config
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#progress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Progress
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-run-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The run report
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mispriming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Mispriming
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../panels/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Panels
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../primer-scorer-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Primer scorer models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../schemes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Schemes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#running-a-scheme" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Running a scheme
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#config" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Config
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#errors" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Errors
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#progress" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Progress
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#output-files" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Output files
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#the-run-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The run report
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="using-primalscheme3-as-a-library">Using primalscheme3 as a library</h1>
+<p>primalscheme3 can be called from Python, as primalweb does. The imports, progress strings and output files on this page are covered by the contract tests in <code>tests/primalweb</code>, so a change to them fails CI.</p>
+<h2 id="running-a-scheme">Running a scheme</h2>
+<pre><code class="language-python">from primalscheme3.core.config import Config
+from primalscheme3.core.errors import UsageError
+from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.scheme.scheme_main import schemecreate
+
+config = Config(amplicon_size=400, n_pools=2, min_base_freq=0.01)
+try:
+    report = schemecreate(
+        msa=[msa_path],
+        output_dir=output_dir,
+        config=config,
+        pm=ProgressManager(),
+        offline_plots=False,
+    )
+except UsageError as exc:
+    print(exc.message)
+</code></pre>
+<table>
+<thead>
+<tr>
+<th>Function</th>
+<th>Import</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>schemecreate</code></td>
+<td><code>primalscheme3.scheme.scheme_main</code></td>
+</tr>
+<tr>
+<td><code>panelcreate</code>, <code>PanelRunModes</code></td>
+<td><code>primalscheme3.panel.panel_main</code></td>
+</tr>
+<tr>
+<td><code>replace</code>, <code>ReplaceRunModes</code></td>
+<td><code>primalscheme3.replace.replace</code></td>
+</tr>
+<tr>
+<td><code>repair</code></td>
+<td><code>primalscheme3.repair.repair</code></td>
+</tr>
+<tr>
+<td><code>mispriming_search</code></td>
+<td><code>primalscheme3.mispriming.mispriming</code></td>
+</tr>
+</tbody>
+</table>
+<p><code>schemecreate</code>, <code>panelcreate</code>, <code>replace</code> and <code>repair</code> each return a <a href="#the-run-report"><code>RunReport</code></a>. <code>output_dir</code> must not exist unless <code>force=True</code>. Runs in separate threads of one process are supported, each with its own output directory.</p>
+<h2 id="config">Config</h2>
+<p><code>Config</code> is a pydantic model. <code>Config(**kwargs)</code> takes the same options as the CLI, by their Python names (<code>amplicon_size</code>, <code>n_pools</code>, <code>min_overlap</code>, <code>backtrack</code>, <code>high_gc</code>, <code>ignore_n</code>, <code>circular</code>, <code>mapping</code>, <code>min_base_freq</code>, <code>downsample</code>, <code>background_genomes</code>, ...).</p>
+<pre><code class="language-python">config = Config(amplicon_size=400, primer_tm_min=60)
+config.primer_tm_min             # 60.0
+config.primer_tm_min = 59
+DEFAULTS.n_pools                 # the default, 2
+</code></pre>
+<ul>
+<li><strong>Validation.</strong> Values are checked and converted when given and when set. An invalid value raises <code>ConfigError</code>, which is a <code>UsageError</code> (and a <code>ValueError</code>). Only limits no working run could break are enforced (<code>n_pools &gt;= 1</code>, <code>0 &lt;= min_base_freq &lt;= 1</code>, ...); the CLI's narrower ranges are not applied to a <code>Config</code> built directly.</li>
+<li><strong>Unknown keys.</strong> They are not an error, so that an older <code>config.json</code> still loads, but unrecognised options are listed by <code>config.ignored_kwargs()</code> and each adds a <code>CONFIG_KEY_IGNORED</code> warning to the run report. Known output metadata keys in <code>config.json</code> (<code>METADATA_KEYS</code>, e.g. <code>msa_data</code>, <code>pair_checks</code>, <code>primer_counts</code>, <code>*.md5</code>) are ignored silently, and renamed pre-3.0 keys (<code>LEGACY_OPTIONS</code>: <code>minbasefreq</code>, <code>npools</code>, <code>dimerscore</code>, <code>n_cores</code>, <code>primer_scorer_model_path</code>) are translated automatically.</li>
+<li><strong>Options worked out on creation.</strong> <code>amplicon_size_min/max</code> (when 0) and <code>mismatch_product_size</code> (when 0, using <code>amplicon_size_max</code>) are filled in from the other options. <code>primer_size_min/max</code>, <code>primer_gc_min/max</code>, <code>mismatch_kmersize</code> and <code>primer_annealing_prop</code> are derived from <code>high_gc</code>, <code>primer_size_min</code> and <code>use_annealing</code> when omitted; explicitly passed values are kept.</li>
+<li><strong>Files &amp; CLI overrides.</strong> <code>config.to_dict()</code> and <code>config.json</code> hold every option by name. <code>Config.from_json(path)</code> (or <code>Config(**json.load(f))</code>) loads one. <code>load_cli_config(config_path, cli_values)</code> merges with priority <strong>CLI &gt; user config &gt; defaults</strong>, strips run-specific keys (<code>output</code>, <code>force</code>, <code>version</code>, <code>input_bedfile</code>, <code>background_genomes</code>), recomputes derived bounds when parent knobs change, and records modifications on <code>config.recorded_changes()</code> for <code>work/file.log</code>. <code>repair()</code> also accepts <code>config_path=None</code> to run with default parameters.</li>
+<li><strong>Schema.</strong> <code>Config.model_json_schema()</code> gives every option's type, default and limits, e.g. for building a form.</li>
+</ul>
+<h2 id="errors">Errors</h2>
+<ul>
+<li><code>UsageError</code> (<code>primalscheme3.core.errors</code>) and its subclasses (<code>MSAFileInvalid</code>, <code>BEDFileInvalid</code>, <code>DigestionFailNoPrimerPairs</code>, ...) mean the input is the problem. <code>exc.message</code> is written for the user.</li>
+<li>Any other exception is an internal error.</li>
+<li>Library calls never exit the process.</li>
+<li><code>replace</code> returns without raising when no replacement can be found. Check <code>report.status</code>.</li>
+</ul>
+<h2 id="progress">Progress</h2>
+<p>Pass a <code>ProgressManager</code>, or a subclass that overrides <code>signal()</code>. <code>signal()</code> is called on every progress change, and the accessors give the current state:</p>
+<pre><code class="language-python">class MyProgress(ProgressManager):
+    def signal(self):
+        send({
+            &quot;chrom&quot;: self.chrom(),
+            &quot;process&quot;: self.process(),
+            &quot;n&quot;: self.n(),
+            &quot;total&quot;: self.total(),
+            &quot;count&quot;: self.count(),
+        })
+</code></pre>
+<table>
+<thead>
+<tr>
+<th><code>chrom</code></th>
+<th><code>process</code></th>
+<th><code>n</code> / <code>total</code></th>
+<th><code>count</code></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>MSA name (the file's stem)</td>
+<td><code>Digesting alignment</code></td>
+<td>0 / 1 -&gt; 1 / 1</td>
+<td>-</td>
+</tr>
+<tr>
+<td>MSA name (only when downsampling)</td>
+<td><code>Downsampling forward primers</code></td>
+<td>forward clouds processed</td>
+<td>-</td>
+</tr>
+<tr>
+<td>MSA name (only when downsampling)</td>
+<td><code>Downsampling reverse primers</code></td>
+<td>reverse clouds processed</td>
+<td>-</td>
+</tr>
+<tr>
+<td>MSA name (the file's stem)</td>
+<td><code>Generating primer pairs</code></td>
+<td>forward primer sites tried</td>
+<td>primer pairs so far</td>
+</tr>
+<tr>
+<td>MSA name</td>
+<td><code>Creating Scheme</code></td>
+<td>position reached / MSA columns</td>
+<td>coverage (%)</td>
+</tr>
+<tr>
+<td><code>file creation</code></td>
+<td><code>Creating output files</code></td>
+<td>output steps</td>
+<td>-</td>
+</tr>
+</tbody>
+</table>
+<p>These strings are the constants <code>PROCESS_DIGEST</code>, <code>PROCESS_DOWNSAMPLE_FORWARD</code>, <code>PROCESS_DOWNSAMPLE_REVERSE</code>, <code>PROCESS_PRIMERPAIRS</code>, <code>PROCESS_SCHEME</code>, <code>PROCESS_OUTPUTS</code> and <code>CHROM_FILE_CREATION</code> in <code>primalscheme3.core.progress_tracker</code>. All accessors return <code>None</code> before the first stage starts.</p>
+<h2 id="output-files">Output files</h2>
+<p><code>plot.html</code>, <code>primer.html</code>, <code>primer.bed</code>, <code>amplicon.bed</code>, <code>primertrim.amplicon.bed</code>, <code>reference.fasta</code> and <code>config.json</code> in the output directory, and <code>work/file.log</code>, <code>work/qc.json</code>, <code>work/primer_mismatches.tsv</code> and <code>work/report.json</code>. <code>work/qc.json</code> holds <code>coverage</code>, <code>n_amplicons</code> and <code>n_gaps</code> for each MSA name. <code>work/primer_mismatches.tsv</code> holds the data of the <code>primer.html</code> heatmap, one row per genome and primer site: <code>chrom</code>, <code>genome</code>, <code>primer</code>, <code>mismatches</code> (to the closest primer in the cloud), <code>best_primer</code>, <code>primer_seq</code> and <code>genome_seq</code> (5'-3' in the primer's orientation). <code>mismatches</code>, <code>best_primer</code> and <code>primer_seq</code> are empty where the genome has a gap at the site. With <code>offline_plots=False</code> the HTML files do not embed Plotly.</p>
+<h2 id="the-run-report">The run report</h2>
+<p><code>work/report.json</code> is written on every run, including runs that fail after the output directory was created, and is what the entry points return (<code>report.to_dict()</code> gives the same content).</p>
+<pre><code class="language-json">{
+  &quot;report_version&quot;: 1,
+  &quot;mode&quot;: &quot;scheme&quot;,
+  &quot;version&quot;: &quot;3.5.0&quot;,
+  &quot;status&quot;: &quot;failed&quot;,
+  &quot;error&quot;: {
+    &quot;type&quot;: &quot;DigestionFailNoPrimerPairs&quot;,
+    &quot;message&quot;: &quot;No valid primerpairs found in any MSA&quot;,
+    &quot;user_error&quot;: true
+  },
+  &quot;messages&quot;: [
+    {&quot;level&quot;: &quot;error&quot;, &quot;code&quot;: &quot;NO_KMERS&quot;, &quot;chrom&quot;: &quot;genome1&quot;,
+     &quot;message&quot;: &quot;No usable primer sites found for genome1&quot;}
+  ],
+  &quot;msas&quot;: {
+    &quot;genome1&quot;: {
+      &quot;chromname&quot;: &quot;genome1&quot;, &quot;n_seqs&quot;: 3, &quot;n_cols&quot;: 1000,
+      &quot;digest&quot;: {
+        &quot;n_sites&quot;: 1900, &quot;n_usable&quot;: 0, &quot;n_rejected&quot;: 1900,
+        &quot;n_fkmers&quot;: 0, &quot;n_rkmers&quot;: 0, &quot;downsampled&quot;: false,
+        &quot;checks&quot;: [
+          {&quot;check&quot;: &quot;LowGC&quot;, &quot;section&quot;: &quot;thermo&quot;, &quot;fails_at&quot;: 1900, &quot;only_failure&quot;: 1200}
+        ]
+      },
+      &quot;n_primerpairs&quot;: 0
+    }
+  },
+  &quot;pair_checks&quot;: null,
+  &quot;primer_counts&quot;: null,
+  &quot;regions&quot;: null,
+  &quot;repair&quot;: null
+}
+</code></pre>
+<ul>
+<li><code>status</code>: <code>success</code> or <code>failed</code>.</li>
+<li><code>error</code>: set when the run raised. <code>user_error</code> is true for a <code>UsageError</code>.</li>
+<li><code>messages</code>: warnings and errors that did not necessarily stop the run. <code>chrom</code> is the MSA name, or <code>null</code> for the whole run. Codes: <code>NO_KMERS</code>, <code>NO_PRIMERPAIRS</code>, <code>NO_FIRST_PRIMERPAIR</code>, <code>BACKGROUND_IGNORED</code>, <code>CONFIG_KEY_IGNORED</code>, <code>REGION_NOT_MAPPED</code>, <code>REGION_NOT_COVERED</code>, <code>NO_REPLACEMENT</code>.</li>
+<li><code>msas[name].digest</code>: the log's primer-site table. <code>checks</code> has one row per check, most failures first: the rejected sites it fails at, and those where it is the only failure (the sites relaxing that check alone could rescue). <code>section</code> is <code>thermo</code>, <code>interaction</code> or <code>alignment</code>.</li>
+<li><code>msas[name]</code>: after a run completes, also <code>coverage</code>, <code>n_amplicons</code>, <code>n_primers</code>, <code>n_gaps</code>, <code>gaps</code> (<code>[start, stop]</code> pairs) and, for schemes, <code>walk</code> (how many times each step of the scheme walk added or failed to add an amplicon).</li>
+<li><code>pair_checks</code>: the log's primer pair check table, as in <code>config.json</code>.</li>
+<li><code>primer_counts</code>: total and per-pool (1-indexed) oligo counts (<code>{"total": ..., "per_pool": {"1": ..., "2": ...}}</code>), also written to <code>config.json</code>.</li>
+<li><code>regions</code>: for panels with a region bedfile, each region's <code>coverage</code> (%).</li>
+<li><code>repair</code>: for <code>repair-mode</code>, <code>chromname</code>, <code>added</code>, <code>failed</code>, <code>minor_alleles</code>, and <code>mismatched_sites</code>.</li>
+</ul>
+<p><code>repair-mode</code> reports its <code>status</code>, <code>error</code>, <code>messages</code>, <code>primer_counts</code>, and <code>repair</code> (and writes <code>work/primer_mismatches.tsv</code> alongside <code>primer.html</code>).</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": [], "search": "../assets/javascripts/workers/search.a7633da7.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.a5f9d56c.min.js"></script>
+      
+    
+  </body>
+</html>
