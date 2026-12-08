@@ -954,7 +954,7 @@ def downsample_scheme(path, config, visualise: bool = False) -> Scheme:
     Downsample each primer cloud of an existing scheme with the ΔCt model,
     as scheme-create --downsample does. Primer counts come from each
     bedline's ``pc`` attribute (1 if absent). Headers and probes are kept.
-    A side whose cloud can't reach ``downsample_target`` is dropped.
+    A side whose cloud can't reach ``downsample_target`` is kept unchanged.
     """
     scheme = Scheme.from_file(path)
     ps = PrimerScorer(
@@ -981,10 +981,10 @@ def downsample_scheme(path, config, visualise: bool = False) -> Scheme:
                 new_scheme.bedlines.extend(bls)
                 continue
 
-            seq_counts = {
-                bl.sequence: float(bl.attributes.get(PRIMER_COUNT_ATTR_STRING, 1.0))
-                for bl in bls
-            }
+            seq_counts: dict[str, float] = {}
+            for bl in bls:
+                pc = float(bl.attributes.get(PRIMER_COUNT_ATTR_STRING, 1.0))
+                seq_counts[bl.sequence] = seq_counts.get(bl.sequence, 0.0) + pc
             if not seq_counts:
                 continue
             kept = delta_ct_downsample_seqs(
@@ -998,5 +998,7 @@ def downsample_scheme(path, config, visualise: bool = False) -> Scheme:
             # Find which bedlines are being kept
             if kept is not None:
                 new_scheme.bedlines.extend(bl for bl in bls if bl.sequence in kept)
+            else:
+                new_scheme.bedlines.extend(bls)
 
     return new_scheme

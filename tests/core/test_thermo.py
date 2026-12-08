@@ -90,6 +90,40 @@ class Test_PassesThermoChecks(unittest.TestCase):
         self.assertTrue(forms_hairpin([seq], Config(primer_hairpin_th_max=60)))
         self.assertFalse(forms_hairpin([seq], Config(primer_hairpin_th_max=70)))
 
+    def test_annealing_respects_diff_and_forwards_formamide(self):
+        from unittest import mock
+
+        from primalscheme3.core import thermo
+
+        seq = "GGTATAGTCAATTGCCTAGTCTTCTGTTC"
+        ann = thermo.calc_annealing(seq, 100.0, 2.0, 0.8, 15.0, 65.0)
+        # Passing with diff=8.0 when target is ann - 6.0; failing with diff=3.0
+        cfg_pass = Config(
+            use_annealing=True,
+            primer_annealing_prop=ann - 6.0,
+            primer_annealing_diff=8.0,
+            primer_gc_min=0,
+            primer_gc_max=100,
+            primer_hairpin_th_max=100.0,
+        )
+        self.assertEqual(thermo_check(seq, cfg_pass), THERMO_RESULT.PASS)
+
+        cfg_fail = Config(
+            use_annealing=True,
+            primer_annealing_prop=ann - 6.0,
+            primer_annealing_diff=3.0,
+            primer_gc_min=0,
+            primer_gc_max=100,
+            primer_hairpin_th_max=100.0,
+        )
+        self.assertEqual(thermo_check(seq, cfg_fail), THERMO_RESULT.HIGH_ANNEALING)
+
+        with mock.patch.object(
+            thermo, "calc_annealing", wraps=thermo.calc_annealing
+        ) as spy:
+            thermo_check(seq, Config(use_annealing=True, formamide_conc=1.2))
+            self.assertEqual(spy.call_args.kwargs["formamide_conc"], 1.2)
+
 
 if __name__ == "__main__":
     unittest.main()
