@@ -194,8 +194,22 @@ def report_check(
             summary.minor_alleles.append((site_name, seq, count))
         return False
 
-    # Dimer with the primers in its pool
-    if do_pool_interact([seq.encode()], seqs_bytes_in_pools[pool], dimerscore):
+    # Dimer with itself or the primers in its pool
+    seq_bytes = seq.encode()
+    if do_pool_interact([seq_bytes], [seq_bytes], dimerscore):
+        log_seq(
+            logger.warning,
+            report_seq,
+            count,
+            NewPrimerStatus.FAILED,
+            "Self-dimer interaction",
+            "red",
+        )
+        if summary is not None:
+            summary.failed.append((site_name, seq, count, "Self-dimer interaction"))
+        return False
+
+    if do_pool_interact([seq_bytes], seqs_bytes_in_pools[pool], dimerscore):
         log_seq(
             logger.warning,
             report_seq,
