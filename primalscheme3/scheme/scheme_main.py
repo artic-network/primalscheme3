@@ -278,6 +278,7 @@ def _schemecreate(
                             f"Backtracking allowed [green]overlapping[/green] amplicon for [blue]{msa_obj._chrom_name}[/blue]: "
                             f"{last_pp_added.fprimer.region()[0]}\t{last_pp_added.rprimer.region()[1]}\t{last_pp_added.pool + 1}",
                         )
+                        continue
                     case SchemeReturn.NO_BACKTRACK:
                         logger.info(
                             f"Could not backtrack for [blue]{msa_obj._chrom_name}[/blue]",
