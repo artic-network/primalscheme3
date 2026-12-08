@@ -219,6 +219,12 @@ class TestMatchDBSynthetic(unittest.TestCase):
         with self.assertRaises(ValueError):
             MatchDB([self.msa], [str(self.dir / "missing.fasta")], self.config)
 
+    def test_expected_site_clamps_zero_end_fkmer(self):
+        fk = FKmer([b"ACGTACGTACGTACGTACGT"], 0)
+        site = expected_site(fk, 0)
+        self.assertEqual(site, (0, 0, 0, "+"))
+        self.assertFalse(PoolHits().forms_product([], 440, [site]))
+
 
 class TestConfig(unittest.TestCase):
     def test_product_size_defaults_to_amplicon_size_max(self):
