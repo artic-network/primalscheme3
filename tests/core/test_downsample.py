@@ -555,12 +555,26 @@ class TestDownsampleScheme(unittest.TestCase):
         )
         self.assertEqual(side_seqs(scheme), [BASE])
 
-    def test_unreachable_side_is_dropped(self):
-        # Current behaviour: a cloud that can't reach the target loses that
-        # side entirely, while the other side is kept
+    def test_unreachable_side_is_preserved(self):
+        # A cloud that can't reach the target keeps its original bedlines
         scheme = self.run_ds(self.pair({"A" * 29: 100.0, BASE: 1.0}, {BASE: 1.0}))
-        self.assertEqual(side_seqs(scheme, cls="LEFT"), [])
+        self.assertEqual(side_seqs(scheme, cls="LEFT"), sorted(["A" * 29, BASE]))
         self.assertEqual(side_seqs(scheme, cls="RIGHT"), [BASE])
+
+    def test_duplicate_sequences_sum_counts(self):
+        # Two bedlines with the same sequence sum their pc counts (40 + 40 = 80 vs 20 => 0.80 >= 0.75)
+        other = variant(20, variant(21))
+        rows = [
+            ("chr1", 1, "LEFT", 1, 1, BASE, 40.0),
+            ("chr1", 1, "LEFT", 2, 1, BASE, 40.0),
+            ("chr1", 1, "LEFT", 3, 1, other, 20.0),
+        ]
+        scheme = self.run_ds(
+            rows,
+            downsample_target=0.75,
+            downsample_always_add_prop=1.0,
+        )
+        self.assertEqual(side_seqs(scheme, cls="LEFT"), [BASE, BASE])
 
     def test_uses_the_dct_scorer(self):
         from unittest import mock

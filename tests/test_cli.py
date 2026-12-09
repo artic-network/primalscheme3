@@ -202,6 +202,42 @@ class TestCliHelp(unittest.TestCase):
                     self.assertIn("ungapped", plain)
                     self.assertIn("on_target", plain)
 
+    def test_replace_cli_exits_nonzero_on_failed_report(self):
+        from unittest import mock
+
+        from primalscheme3.core.report import STATUS_FAILED, RunReport
+
+        with tempfile.TemporaryDirectory() as d:
+            td = pathlib.Path(d)
+            bed = td / "primer.bed"
+            bed.write_text("ref\t0\t20\tabcd_1_LEFT_1\t1\t+\tACGTACGTACGTACGTACGT\n")
+            msa = td / "msa.fasta"
+            msa.write_text(">ref\n" + "ACGT" * 50 + "\n")
+            cfg = td / "config.json"
+            cfg.write_text("{}")
+
+            failed_report = RunReport(mode="replace", version="3.5.1")
+            failed_report.status = STATUS_FAILED
+            with mock.patch("primalscheme3.cli.replace", return_value=failed_report):
+                result = CliRunner().invoke(
+                    app,
+                    [
+                        "replace-primerpair",
+                        "abcd_1_LEFT_1",
+                        str(bed),
+                        str(msa),
+                        "--amplicon-size-min",
+                        "360",
+                        "--amplicon-size-max",
+                        "440",
+                        "--config-path",
+                        str(cfg),
+                        "--output",
+                        str(td / "out"),
+                    ],
+                )
+            self.assertNotEqual(result.exit_code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

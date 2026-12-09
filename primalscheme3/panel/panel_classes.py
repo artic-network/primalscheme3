@@ -286,23 +286,27 @@ class Panel(Multiplex):
                         # Check for other regions in the same group
                         # Find regions with overlap
                         if current_msa.regions:
+                            assert current_msa.region_group_count is not None
+                            assert current_msa._score_array is not None
                             # Find other regions in the same group
                             other_regions = self.get_regions_with_group_overlap()
-                            # Update the MSA region_group_count
-                            for region in other_regions:
-                                assert current_msa.region_group_count is not None
-                                assert current_msa._score_array is not None
-                                assert region.group is not None
-
-                                if max_amplicons_group is not None and (
-                                    current_msa.region_group_count[region.group]
-                                    >= max_amplicons_group
-                                ):  # type: ignore
-                                    current_msa._score_array[
-                                        region.start : region.stop
-                                    ] = 0
-
-                                current_msa.region_group_count[region.group] += 1  # type: ignore
+                            overlapped_groups = {
+                                region.group
+                                for region in other_regions
+                                if region.group is not None
+                            }
+                            for group in overlapped_groups:
+                                current_msa.region_group_count[group] += 1
+                            if max_amplicons_group is not None:
+                                for region in other_regions:
+                                    if (
+                                        region.group is not None
+                                        and current_msa.region_group_count[region.group]
+                                        >= max_amplicons_group
+                                    ):
+                                        current_msa._score_array[
+                                            region.start : region.stop
+                                        ] = 0
 
                         return PanelReturn.ADDED_PRIMERPAIR
                     case _:
@@ -311,7 +315,7 @@ class Panel(Multiplex):
         self._is_msa_index_finished[self._current_msa_index] = True
         return PanelReturn.NO_PRIMERPAIRS_IN_MSA
 
-    def calc_pp_score(self, msa: PanelMSA, pp: PrimerPair, bonus_ol=True) -> int:
+    def calc_pp_score(self, msa: PanelMSA, pp: PrimerPair, bonus_ol=True) -> float:
         """
         Returns number of SNPs in the primertrimmed amplicon
         """
@@ -330,7 +334,7 @@ class Panel(Multiplex):
             if True in coverage_slice and False in coverage_slice:
                 score = score * 10
 
-        return int(score)
+        return float(score)
 
     def get_regions_with_group_overlap(self) -> list[Region]:
         """
@@ -338,7 +342,12 @@ class Panel(Multiplex):
         Returns all regions with the same groups.
         """
         last_primerpair = self._last_pp_added[-1]
-        current_msa = self._msa_dict[self._current_msa_index]
+        msa_index = (
+            last_primerpair.msa_index
+            if last_primerpair.msa_index is not None
+            else self._current_msa_index
+        )
+        current_msa = self._msa_dict[msa_index]
         assert current_msa.regions is not None
 
         ol_regions_groups = {
@@ -349,9 +358,9 @@ class Panel(Multiplex):
                 (
                     last_primerpair.fprimer.region()[0],
                     last_primerpair.rprimer.region()[1],
-                    self._current_msa_index,
+                    msa_index,
                 ),
-                [(x.start, x.stop, self._current_msa_index)],
+                [(x.start, x.stop, msa_index)],
             )
         }
         other_regions = [x for x in current_msa.regions if x.group in ol_regions_groups]

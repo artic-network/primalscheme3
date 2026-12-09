@@ -174,14 +174,16 @@ class Scheme(Multiplex):
     # backtracking
     def try_backtrack(self, all_pp_list, msa_index) -> SchemeReturn:
         """If there are no other valid ol primerpairs, replace the last primerpair added and try again"""
+        if (
+            self.n_pools < 2
+            or not self._last_pp_added
+            or self._last_pp_added[-1].msa_index != msa_index
+            or isinstance(self._last_pp_added[-1], BedPrimerPair)
+        ):
+            return SchemeReturn.NO_BACKTRACK
 
         # Remove the last primerpair added
         last_pp = self.remove_last_primer_pair()
-
-        # If the last primerpair was from a different msa, add it back in and return false
-        if last_pp.msa_index != msa_index:
-            self.add_primer_pair_to_pool(last_pp, last_pp.pool, msa_index)
-            return SchemeReturn.NO_BACKTRACK
 
         # Find what other pools to look in
         pos_pools_indexes = [last_pp.pool]
@@ -190,7 +192,6 @@ class Scheme(Multiplex):
             index: self.get_seqs_bytes_in_pool(index) for index in pos_pools_indexes
         }
 
-        is_replacement_first = False
         # If the last primerpair was the first primerpair, or first for this msa
         if (
             len(self._last_pp_added) == 0
@@ -199,7 +200,6 @@ class Scheme(Multiplex):
             # Handle adding a new first primerpair
             replacement_pps = [x for x in all_pp_list if x != last_pp]
             replacement_pps.sort(key=lambda pp: (pp.fprimer.end, -pp.rprimer.start))
-            is_replacement_first = True
         else:
             # Handle adding a new ol primerpair
             # Find all primerpairs that could replace the last primerpair
@@ -223,17 +223,8 @@ class Scheme(Multiplex):
         for pp in replacement_pps:
             # For each pool
             for pool_index in pos_pools_indexes:
-                primers_in_same_pool = self._pools[pool_index]
-
-                # Guard for clash between the last primer in the same pool
-                # If the last primer is from the same msa and does clash, skip it
-                if (
-                    not is_replacement_first
-                    and len(primers_in_same_pool) > 0
-                    and self._pools[pool_index][-1].msa_index == msa_index
-                    and max(self._pools[pool_index][-1].rprimer.ends())
-                    >= min(pp.fprimer.starts())
-                ):
+                # Guard for overlap with any primerpair in the same pool
+                if self.does_overlap(pp, pool_index):
                     self.check_counts[PrimerPairCheck.OVERLAP] += 1
                     continue
 
@@ -396,17 +387,18 @@ class Scheme(Multiplex):
 
         for c_pp in checked_pp:
             for pool_index in pos_pools_indexes:
-                # Guard for clash between the last primer in the same pool
-                if self._pools[pool_index][-1].msa_index == msa.msa_index and max(
-                    self._pools[pool_index][-1].rprimer.ends()
-                ) >= min(c_pp.fprimer.starts()):
-                    continue
+                if self._pools[pool_index]:
+                    # Guard for clash between the last primer in the same pool
+                    if self._pools[pool_index][-1].msa_index == msa.msa_index and max(
+                        self._pools[pool_index][-1].rprimer.ends()
+                    ) >= min(c_pp.fprimer.starts()):
+                        continue
 
-                # Guard for clash between the first primer in the same pool
-                if self._pools[pool_index][0].msa_index == msa.msa_index and min(
-                    self._pools[pool_index][0].fprimer.starts()
-                ) <= max(c_pp.rprimer.ends()):
-                    continue
+                    # Guard for clash between the first primer in the same pool
+                    if self._pools[pool_index][0].msa_index == msa.msa_index and min(
+                        self._pools[pool_index][0].fprimer.starts()
+                    ) <= max(c_pp.rprimer.ends()):
+                        continue
 
                 # Guard for Primer-Primer Interactions
                 if do_pool_interact(

@@ -296,7 +296,7 @@ def _panelcreate(
         # Generate all primerpairs
         msa_obj.generate_primerpairs(
             amplicon_size_max=config.amplicon_size_max,
-            amplicon_size_min=config.amplicon_size_max,
+            amplicon_size_min=config.amplicon_size_min,
             dimerscore=config.dimer_score,
         )
         logger.info(

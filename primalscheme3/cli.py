@@ -23,6 +23,7 @@ from primalscheme3.core.primer_visual import (
     primer_mismatch_heatmap,
 )
 from primalscheme3.core.progress_tracker import ProgressManager
+from primalscheme3.core.report import STATUS_FAILED
 from primalscheme3.interaction.interaction import (
     visualise_interactions,
 )
@@ -414,7 +415,7 @@ def replace_primerpair(
     # Set up the progress manager
     pm = ProgressManager()
 
-    replace(
+    report = replace(
         primername=primername,
         config=config,
         primerbed=primerbed,
@@ -426,6 +427,8 @@ def replace_primerpair(
         mask_old_sites=mask_old_sites,
         file_config=_cfg,
     )
+    if report.status == STATUS_FAILED:
+        raise typer.Exit(code=1)
 
 
 @app.command(

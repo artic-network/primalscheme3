@@ -3,11 +3,15 @@ import re
 import tempfile
 import unittest
 
+from primalscheme3.core.config import Config
 from primalscheme3.core.msa import parse_msa
 from primalscheme3.core.primer_visual import (
     MISMATCH_TSV_HEADER,
+    PlotlyText,
+    get_primers_from_msa,
     mismatch_heatmap_html,
     mismatch_tsv_rows,
+    primer_dct_heatmap,
     primer_mismatches,
 )
 from primalscheme3.core.seq_functions import reverse_complement
@@ -128,6 +132,60 @@ class TestPrimerMismatches(unittest.TestCase):
             self.assertEqual(data.cells[1][0].best_primer, "uuid2_1_LEFT_2")
             self.assertEqual(data.cells[2][0].mismatches, 1)
             self.assertEqual(data.cells[2][0].best_primer, "uuid2_1_LEFT_2")
+
+    def test_plotly_text_empty_padding_and_iupac(self):
+        self.assertEqual(
+            PlotlyText("site_1_LEFT", "", "ACGT---ACGT").format_str(),
+            "5': site_1_LEFT<br>5'<br>5'ACGT---ACGT",
+        )
+        self.assertEqual(
+            PlotlyText("site_1_LEFT", "TTACGT", "ACGT").format_str(),
+            "5'TTACGT: site_1_LEFT<br>5'  ||||<br>5'  ACGT",
+        )
+        self.assertEqual(
+            PlotlyText("site_1_LEFT", "ACRT", "ACAT").format_str(),
+            "5'ACRT: site_1_LEFT<br>5'||||<br>5'ACAT",
+        )
+        self.assertEqual(
+            PlotlyText("site_1_LEFT", "ACNT", "ACAT").format_str(),
+            "5'ACNT: site_1_LEFT<br>5'||.|<br>5'ACAT",
+        )
+
+    def test_get_primers_from_msa_treats_end_space_at_anchor_as_gap(self):
+        import numpy as np
+
+        f_arr = np.array([list("ACGTACGT    ")])
+        self.assertEqual(get_primers_from_msa(f_arr, 10, True, 4), {0: None})
+
+        r_arr = np.array([list("    ACGTACGT")])
+        self.assertEqual(get_primers_from_msa(r_arr, 2, False, 4), {0: None})
+
+        f_overhang = np.array([list("  ACGT")])
+        self.assertEqual(get_primers_from_msa(f_overhang, 6, True, 6), {0: "  ACGT"})
+
+    def test_primer_dct_heatmap_3p_aligns_shorter_primer(self):
+        import json
+
+        ref_seq = "AAACCCGGGTTTACGTACGTACGTACGT"
+        # Short 20-bp primer matches 3' end [8:28]; genome2 has 'N' upstream at [0:8]
+        # while a longer 25-bp alternate forces len_max=25.
+        short_p = ref_seq[8:28]
+        long_p = "CCCCCC" + short_p
+        g2 = "NNNNNNNN" + short_p
+        with tempfile.TemporaryDirectory(dir="tests/core") as d:
+            td = pathlib.Path(d)
+            msa = td / "msa.fasta"
+            msa.write_text(f">ref\n{ref_seq}\n>g2\n{g2}\n")
+            bed = td / "primer.bed"
+            bed.write_text(
+                f"ref\t8\t28\tuuid_1_LEFT_1\t1\t+\t{short_p}\n"
+                f"ref\t2\t28\tuuid_1_LEFT_2\t1\t+\t{long_p}\n"
+            )
+            arr, sd = parse_msa(msa)
+            html = primer_dct_heatmap(arr, sd, bed, Config(), offline_plots=False)
+            start = html.index("[{", html.index("Plotly.newPlot"))
+            traces, _ = json.JSONDecoder().raw_decode(html, start)
+            self.assertEqual(traces[0]["z"], [[0.0], [0.0]])
 
 
 if __name__ == "__main__":

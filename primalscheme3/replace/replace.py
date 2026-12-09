@@ -193,10 +193,12 @@ def _replace(
     # Find primernumber from bedfile
     wanted_pp = None
     for pp in bedprimerpairs:
-        if pp.match_primer_stem(primerstem):
+        if pp.msa_index == MSA_INDEX and pp.match_primer_stem(primerstem):
             wanted_pp = pp
     if wanted_pp is None:
-        raise UsageError(f"ERROR: {primername} not found in bedfile")
+        raise UsageError(
+            f"ERROR: {primername} not found in bedfile for chrom {msa._chrom_name}"
+        )
     else:
         logger.info("Found amplicon to replace:")
         logger.info(wanted_pp.to_bed())

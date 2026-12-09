@@ -76,7 +76,7 @@ class MatchDB:
 def expected_site(kmer: FKmer | RKmer, msa_index: int) -> Hit:
     """The kmer's intended binding site, as a hit"""
     if isinstance(kmer, FKmer):
-        return (msa_index, 0, kmer.end - 1, "+")
+        return (msa_index, 0, max(kmer.end - 1, 0), "+")
     return (msa_index, 0, kmer.start, "-")
 
 

@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.5.1 — 2026-12-08
+
+### Fixed
+- **`expected_site()` overflow on leading-gap MSAs:** Clamp `kmer.end - 1` with `max(..., 0)` in `primalscheme3/core/mismatches.py` so `FKmer`s at `end == 0` do not trigger `OverflowError` in `PoolHits.find_product`.
+- **`panel-create` amplicon size bounds, score precision, and region-group limits:** Pass `amplicon_size_min=config.amplicon_size_min` instead of `config.amplicon_size_max` in `_panelcreate()`, return `float` instead of truncating `int(score)` in `Panel.calc_pp_score()`, and increment `region_group_count` once per overlapped group before enforcing `max_amplicons_group` (resolving the MSA from the added primer pair rather than the rotated `_current_msa_index`).
+- **Backtracking & circular tiling edge cases:** Continue instead of falling through to `try_walk_primerpair()` after `SchemeReturn.ADDED_BACKTRACKED`; guard `try_backtrack()` against single-pool schemes, cross-MSA pops, and pre-loaded `BedPrimerPair`s while checking `does_overlap()` across the full pool; and guard empty pools in `try_circular()`.
+- **Annealing thermodynamic checks:** Pass `config.formamide_conc` to `calc_annealing()` and check `config.primer_annealing_diff` instead of the hardcoded `ANNEALING_DIFF = 5` in `thermo_check()`.
+- **`replace-primerpair` cross-chromosome lookup & CLI exit status:** Restrict stem lookup to `pp.msa_index == MSA_INDEX` and exit with code `1` from the CLI when `report.status == "failed"`.
+- **Visualisation (`primer_visual.py`):** Support IUPAC base matching, empty `primer_seq`, and 3′-aligned space padding in `PlotlyText.format_str()`, treat end-padding `" "` at the 3′ anchor as a gap in `get_primers_from_msa()`, and 3′-align ACGT-only genome windows per primer length in `primer_dct_heatmap()`.
+- **`repair-mode` self-dimer check:** Reject self-dimerizing candidate primers in `report_check()` even when the target pool is empty.
+- **`downsample-existing-scheme` duplicate counts & fallback:** Sum `pc` counts for duplicate primer sequences and keep original bedlines unchanged when a primer cloud fails to reach `downsample_target`.
+
 ## 3.5.0 — 2026-12-02
 
 The move to primalschemers 0.3: thermodynamics, the digest's checks and the mispriming check now all run in Rust.

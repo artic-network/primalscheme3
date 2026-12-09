@@ -47,15 +47,26 @@ class PlotlyText:
         self.genome_seq = genome_seq
 
     def format_str(self) -> str:
-        # parsedseqs
+        if not self.primer_seq:
+            return (
+                f"5'{self.primer_seq}: {self.primer_name}<br>5'<br>5'{self.genome_seq}"
+            )
         cigar = []
         for p, g in zip(self.primer_seq[::-1], self.genome_seq[::-1], strict=False):
-            if p == g:
+            p_exp = set(extend_ambiguous_base(p.upper()))
+            g_exp = set(extend_ambiguous_base(g.upper()))
+            if p_exp != {"N"} and g_exp != {"N"} and (p_exp & g_exp):
                 cigar.append("|")
             else:
                 cigar.append(".")
-        cigar = "".join(cigar)[::-1]
-        return f"5'{self.primer_seq}: {self.primer_name}<br>5'{cigar}<br>5'{self.genome_seq[-len(self.primer_seq) :]}"
+        cigar_str = "".join(cigar[::-1])
+        pad = " " * max(0, len(self.primer_seq) - len(self.genome_seq))
+        cigar_str = f"{pad}{cigar_str}"
+        if len(self.genome_seq) > len(self.primer_seq):
+            tail = self.genome_seq[-len(self.primer_seq) :]
+        else:
+            tail = f"{pad}{self.genome_seq}"
+        return f"5'{self.primer_seq}: {self.primer_name}<br>5'{cigar_str}<br>5'{tail}"
 
 
 def get_primers_from_msa(
@@ -72,8 +83,8 @@ def get_primers_from_msa(
             while start_pos >= 0:
                 # Get slice
                 initial_slice = array[row, start_pos:index]
-                # Check for gaps on set base
-                if initial_slice[-1] == "-":
+                # Check for gaps or end-padding on set base
+                if initial_slice.size == 0 or initial_slice[-1] in ("-", " "):
                     break
                 sequence = "".join(initial_slice).replace("-", "")
                 if not sequence:
@@ -98,8 +109,8 @@ def get_primers_from_msa(
             while end_pos <= array.shape[1]:
                 # Get slice
                 initial_slice = array[row, index:end_pos]
-                # Check for gaps on set base
-                if initial_slice[0] == "-":
+                # Check for gaps or end-padding on set base
+                if initial_slice.size == 0 or initial_slice[0] in ("-", " "):
                     break
                 sequence = "".join(initial_slice).replace("-", "")
                 # Covered removed gaps
@@ -472,6 +483,13 @@ def primer_mismatch_heatmap(
     )
 
 
+def _align_acgt_for_dct(genome_seq: str, primer_len: int) -> str | None:
+    if primer_len == 0 or len(genome_seq) < primer_len:
+        return None
+    aligned = genome_seq[-primer_len:]
+    return aligned if all(b in "ACGT" for b in aligned) else None
+
+
 def primer_dct_heatmap(
     array: np.ndarray,
     seqdict: dict,
@@ -586,12 +604,15 @@ def primer_dct_heatmap(
                         genome_seq,
                     )
                 for exp_p, primername in expanded_pairs:
-                    dct = ps.score_seq(genome_seq, exp_p, config)
+                    aligned_genome = _align_acgt_for_dct(genome_seq, len(exp_p))
+                    if aligned_genome is None:
+                        continue
+                    dct = ps.score_seq(aligned_genome, exp_p, config)
                     if dct is not None and (best_dct is None or dct > best_dct):
                         best_dct = dct
                         best_p = exp_p
                         best_name = primername
-                        best_genome_seq = genome_seq
+                        best_genome_seq = aligned_genome
 
             if (
                 best_dct is not None

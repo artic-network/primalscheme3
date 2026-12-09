@@ -31,10 +31,26 @@ class THERMO_RESULT(Enum):
 ANNEALING_DIFF = 5
 
 
-def calc_annealing(kmer_seq, mv_conc, dv_conc, dntp_conc, dna_conc, temp_c) -> float:
+def calc_annealing(
+    kmer_seq,
+    mv_conc,
+    dv_conc,
+    dntp_conc,
+    dna_conc,
+    temp_c,
+    formamide_conc: float = 0.0,
+) -> float:
     """Percentage of the kmer bound to its complement at temp_c."""
     return ps.calc_annealing(
-        kmer_seq, dna_conc, mv_conc, dv_conc, dntp_conc, 0.0, 0.6, 0.0, temp_c
+        kmer_seq,
+        dna_conc,
+        mv_conc,
+        dv_conc,
+        dntp_conc,
+        0.0,
+        0.6,
+        formamide_conc,
+        temp_c,
     )
 
 
@@ -208,10 +224,13 @@ def thermo_check(kmer_seq: str, config: Config) -> THERMO_RESULT:
             dna_conc=config.dna_conc,
             dntp_conc=config.dntp_conc,
             temp_c=config.primer_annealing_tempc,
+            formamide_conc=config.formamide_conc,
         )
-        if kmer_annealing > config.primer_annealing_prop + ANNEALING_DIFF:
+        if kmer_annealing > config.primer_annealing_prop + config.primer_annealing_diff:
             return THERMO_RESULT.HIGH_ANNEALING
-        elif kmer_annealing < config.primer_annealing_prop - ANNEALING_DIFF:
+        elif (
+            kmer_annealing < config.primer_annealing_prop - config.primer_annealing_diff
+        ):
             return THERMO_RESULT.LOW_ANNEALING
     else:
         # Check for tm in range

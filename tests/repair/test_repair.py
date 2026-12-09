@@ -121,12 +121,12 @@ class TestReportCheck(unittest.TestCase):
         self.assertIn("Minor allele", log)
 
     def test_interaction_with_pool(self):
-        ok, log = self.check(DIMER_A, pool=[DIMER_B])
+        ok, log = self.check(DIMER_B, pool=[DIMER_A])
         self.assertFalse(ok)
         self.assertIn("Interaction with pool", log)
 
     def test_no_interaction_with_unrelated_pool(self):
-        ok, _ = self.check(DIMER_A, pool=[PASSING])
+        ok, _ = self.check(DIMER_B, pool=[PASSING])
         self.assertTrue(ok)
 
     def test_covered_is_checked_first(self):
@@ -158,6 +158,11 @@ class TestReportCheck(unittest.TestCase):
         self.assertFalse(ok)
         self.assertIn("In scheme", log)
         self.assertNotIn("length differs", log)
+
+    def test_self_dimer_rejected_even_in_empty_pool(self):
+        ok, log = self.check("ATGCATGCATGCATGCATGCATGCATGC", pool=[])
+        self.assertFalse(ok)
+        self.assertIn("Self-dimer interaction", log)
 
 
 def read_reference() -> str:
